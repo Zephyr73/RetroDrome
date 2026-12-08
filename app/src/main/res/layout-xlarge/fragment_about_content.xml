@@ -1,46 +1,135 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.gridlayout.widget.GridLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:grid="http://schemas.android.com/apk/res-auto"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:paddingHorizontal="8dp"
-    android:paddingTop="8dp"
-    android:paddingBottom="@dimen/mini_player_height"
-    grid:alignmentMode="alignBounds">
+    android:orientation="vertical"
+    android:paddingHorizontal="24dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="@dimen/mini_player_height">
 
-    <LinearLayout
-        android:layout_width="0dp"
+    <com.google.android.material.card.MaterialCardView
+        style="@style/MaterialCardViewStroke"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginEnd="4dp"
-        android:orientation="vertical"
-        grid:layout_column="0"
-        grid:layout_columnWeight="1"
-        grid:layout_row="0">
+        app:cardCornerRadius="@dimen/about_card_radius">
 
-        <include
-            android:id="@+id/card_credit"
-            layout="@layout/card_credit" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
-        <include
-            android:id="@+id/card_social"
-            layout="@layout/card_social" />
-    </LinearLayout>
+            <code.name.monkey.appthemehelper.common.views.ATEAccentTextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingStart="?attr/listPreferredItemPaddingStart"
+                android:paddingTop="?attr/listPreferredItemPaddingStart"
+                android:paddingEnd="?attr/listPreferredItemPaddingEnd"
+                android:paddingBottom="4dp"
+                android:text="@string/action_about"
+                android:textAppearance="@style/TextViewNormal" />
 
-    <LinearLayout
-        android:layout_width="0dp"
+            <code.name.monkey.retromusic.views.ListItemView
+                android:id="@+id/version"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:listItemIcon="@drawable/ic_info_outline"
+                app:listItemTitle="@string/version" />
+
+            <code.name.monkey.retromusic.views.ListItemView
+                android:id="@+id/changelog"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:listItemIcon="@drawable/ic_file_edit"
+                app:listItemSummary="@string/changelog_summary"
+                app:listItemTitle="@string/changelog" />
+
+            <code.name.monkey.retromusic.views.ListItemView
+                android:id="@+id/appGithub"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:listItemIcon="@drawable/ic_github_circle"
+                app:listItemSummary="@string/retrodrome_github_summary"
+                app:listItemTitle="@string/git_hub" />
+
+            <code.name.monkey.retromusic.views.ListItemView
+                android:id="@+id/openSource"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:listItemIcon="@drawable/ic_license"
+                app:listItemSummary="@string/pref_summary_open_source_licences"
+                app:listItemTitle="@string/pref_title_open_source_licences" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <com.google.android.material.card.MaterialCardView
+        style="@style/MaterialCardViewStroke"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="4dp"
-        android:orientation="vertical"
-        grid:layout_column="1"
-        grid:layout_columnWeight="1"
-        grid:layout_row="0">
+        android:layout_marginTop="12dp"
+        app:cardCornerRadius="@dimen/about_card_radius">
 
-        <include
-            android:id="@+id/card_retro_info"
-            layout="@layout/card_retro_info" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
-        <include
-            android:id="@+id/card_other"
-            layout="@layout/card_other" />
-    </LinearLayout>
-</androidx.gridlayout.widget.GridLayout>
+            <code.name.monkey.appthemehelper.common.views.ATEAccentTextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingStart="?attr/listPreferredItemPaddingStart"
+                android:paddingTop="?attr/listPreferredItemPaddingStart"
+                android:paddingEnd="?attr/listPreferredItemPaddingEnd"
+                android:paddingBottom="4dp"
+                android:text="@string/about_patches_credit_title"
+                android:textAppearance="@style/TextViewNormal" />
+
+            <code.name.monkey.retromusic.views.ListItemView
+                android:id="@+id/patchAuthor"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:listItemIcon="@drawable/ic_account"
+                app:listItemSummary="@string/retrodrome_author_summary"
+                app:listItemTitle="@string/retrodrome_author_name" />
+
+            <code.name.monkey.retromusic.views.ListItemView
+                android:id="@+id/upstreamBase"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:listItemIcon="@drawable/ic_library_music"
+                app:listItemTitle="@string/retrodrome_upstream_title" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <com.google.android.material.card.MaterialCardView
+        style="@style/MaterialCardViewStroke"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:layout_marginBottom="16dp"
+        app:cardCornerRadius="@dimen/about_card_radius">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <code.name.monkey.appthemehelper.common.views.ATEAccentTextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingStart="?attr/listPreferredItemPaddingStart"
+                android:paddingTop="?attr/listPreferredItemPaddingStart"
+                android:paddingEnd="?attr/listPreferredItemPaddingEnd"
+                android:paddingBottom="4dp"
+                android:text="@string/about_original_devs_title"
+                android:textAppearance="@style/TextViewNormal" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/contributorsRecyclerView"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:nestedScrollingEnabled="false"
+                android:overScrollMode="never" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+</LinearLayout>

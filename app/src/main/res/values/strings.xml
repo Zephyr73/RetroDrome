@@ -601,4 +601,11 @@
     <string name="subsonic_status_tap_to_retry">Tap to retry</string>
     <string name="subsonic_status_enable_hint">Turn on switch above to connect</string>
     <string name="subsonic_status_configure_hint">Configure server URL and credentials below</string>
+    <string name="about_patches_credit_title">RetroDrome &amp; Patches</string>
+    <string name="about_original_devs_title">Original App Developers</string>
+    <string name="retrodrome_github_summary">View RetroDrome source code &amp; patches on GitHub</string>
+    <string name="retrodrome_author_name">Zephyr (Zephyr73)</string>
+    <string name="retrodrome_author_summary">Fork Maintainer &amp; Patch Author — Navidrome Sync, Lyrics &amp; Degoogling</string>
+    <string name="retrodrome_upstream_title">Retro Music Player</string>
+    <string name="retrodrome_upstream_summary">Original open-source upstream base (%1$s)</string>
 </resources>

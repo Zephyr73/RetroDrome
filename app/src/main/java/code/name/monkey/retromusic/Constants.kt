@@ -19,6 +19,7 @@ import android.provider.MediaStore
 
 object Constants {
     const val GITHUB_PROJECT = "https://github.com/Zephyr73/RetroDrome"
+    const val UPSTREAM_GITHUB_PROJECT = "https://github.com/RetroMusicPlayer/RetroMusicPlayer"
     const val GITHUB_RELEASES = "https://github.com/Zephyr73/RetroDrome/releases"
     const val FAQ_LINK = "https://github.com/Zephyr73/RetroDrome/blob/dev/FAQ.md"
     const val USER_PROFILE = "profile.jpg"

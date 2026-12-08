@@ -17,10 +17,9 @@ package code.name.monkey.retromusic.fragments.about
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.View
-import androidx.core.app.ShareCompat
 import androidx.fragment.app.Fragment
-import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
+import code.name.monkey.retromusic.BuildConfig
 import code.name.monkey.retromusic.Constants
 import code.name.monkey.retromusic.R
 import code.name.monkey.retromusic.adapter.ContributorAdapter
@@ -39,7 +38,10 @@ class AboutFragment : Fragment(R.layout.fragment_about), View.OnClickListener {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         _binding = FragmentAboutBinding.bind(view)
-        binding.aboutContent.cardOther.version.setSummary(getAppVersion())
+        binding.aboutContent.version.setSummary(getAppVersion())
+        binding.aboutContent.upstreamBase.setSummary(
+            getString(R.string.retrodrome_upstream_summary, BuildConfig.UPSTREAM_RETRO_VERSION)
+        )
         setUpView()
         loadContributors()
 
@@ -51,79 +53,55 @@ class AboutFragment : Fragment(R.layout.fragment_about), View.OnClickListener {
     }
 
     private fun setUpView() {
-        binding.aboutContent.cardRetroInfo.appGithub.setOnClickListener(this)
-        binding.aboutContent.cardRetroInfo.faqLink.setOnClickListener(this)
-        binding.aboutContent.cardRetroInfo.appRate.setOnClickListener(this)
-        binding.aboutContent.cardRetroInfo.appTranslation.setOnClickListener(this)
-        binding.aboutContent.cardRetroInfo.appShare.setOnClickListener(this)
-        binding.aboutContent.cardRetroInfo.donateLink.setOnClickListener(this)
-        binding.aboutContent.cardRetroInfo.bugReportLink.setOnClickListener(this)
-
-        binding.aboutContent.cardSocial.telegramLink.setOnClickListener(this)
-        binding.aboutContent.cardSocial.twitterLink.setOnClickListener(this)
-        binding.aboutContent.cardSocial.pinterestLink.setOnClickListener(this)
-        binding.aboutContent.cardSocial.websiteLink.setOnClickListener(this)
-
-        binding.aboutContent.cardOther.changelog.setOnClickListener(this)
-        binding.aboutContent.cardOther.openSource.setOnClickListener(this)
-    }
-
-    override fun onClick(view: View) {
-        when (view.id) {
-            R.id.pinterestLink -> openUrl(Constants.PINTEREST)
-            R.id.faqLink -> openUrl(Constants.FAQ_LINK)
-            R.id.telegramLink -> openUrl(Constants.APP_TELEGRAM_LINK)
-            R.id.appGithub -> openUrl(Constants.GITHUB_PROJECT)
-            R.id.appTranslation -> openUrl(Constants.TRANSLATE)
-            R.id.appRate -> openUrl(Constants.RATE_ON_GOOGLE_PLAY)
-            R.id.appShare -> shareApp()
-            R.id.donateLink -> NavigationUtil.goToSupportDevelopment(requireActivity())
-            R.id.twitterLink -> openUrl(Constants.APP_TWITTER_LINK)
-            R.id.changelog -> NavigationUtil.gotoWhatNews(requireActivity())
-            R.id.openSource -> NavigationUtil.goToOpenSource(requireActivity())
-            R.id.bugReportLink -> NavigationUtil.bugReport(requireActivity())
-            R.id.websiteLink -> openUrl(Constants.WEBSITE)
-        }
-    }
-
-    private fun getAppVersion(): String {
-        return try {
-            val packageInfo =
-                requireActivity().packageManager.getPackageInfo(requireActivity().packageName, 0)
-            packageInfo.versionName ?: "0.0.0"
-        } catch (e: PackageManager.NameNotFoundException) {
-            e.printStackTrace()
-            "0.0.0"
-        }
-    }
-
-    private fun shareApp() {
-        ShareCompat.IntentBuilder(requireActivity()).setType("text/plain")
-            .setChooserTitle(R.string.share_app)
-            .setText(
-                String.format(
-                    java.util.Locale.getDefault(),
-                    getString(R.string.app_share),
-                    requireActivity().packageName
-                )
-            )
-            .startChooser()
+        binding.aboutContent.appGithub.setOnClickListener(this)
+        binding.aboutContent.changelog.setOnClickListener(this)
+        binding.aboutContent.openSource.setOnClickListener(this)
+        binding.aboutContent.patchAuthor.setOnClickListener(this)
+        binding.aboutContent.upstreamBase.setOnClickListener(this)
     }
 
     private fun loadContributors() {
         val contributorAdapter = ContributorAdapter(emptyList())
-        binding.aboutContent.cardCredit.recyclerView.apply {
+        binding.aboutContent.contributorsRecyclerView.apply {
             layoutManager = LinearLayoutManager(requireContext())
-            itemAnimator = DefaultItemAnimator()
             adapter = contributorAdapter
+            isNestedScrollingEnabled = false
         }
         libraryViewModel.fetchContributors().observe(viewLifecycleOwner) { contributors ->
             contributorAdapter.swapData(contributors)
         }
     }
 
+    override fun onClick(view: View) {
+        when (view.id) {
+            R.id.appGithub -> openUrl(Constants.GITHUB_PROJECT)
+            R.id.changelog -> NavigationUtil.gotoWhatNews(requireActivity())
+            R.id.openSource -> NavigationUtil.goToOpenSource(requireActivity())
+            R.id.patchAuthor -> openUrl(Constants.GITHUB_PROJECT)
+            R.id.upstreamBase -> openUrl(Constants.UPSTREAM_GITHUB_PROJECT)
+        }
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
         _binding = null
+    }
+
+    private fun getAppVersion(): String {
+        val fallbackVersion =
+            "${BuildConfig.RETRODROME_VERSION} (based on ${BuildConfig.UPSTREAM_RETRO_VERSION})"
+        return try {
+            val packageInfo =
+                requireActivity().packageManager.getPackageInfo(requireActivity().packageName, 0)
+            packageInfo.versionName ?: fallbackVersion
+        } catch (e: PackageManager.NameNotFoundException) {
+            e.printStackTrace()
+            fallbackVersion
+        }
+    }
+
+    companion object {
+        @Suppress("unused")
+        private val TAG: String = AboutFragment::class.java.simpleName
     }
 }
