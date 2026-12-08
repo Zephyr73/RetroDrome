@@ -1,0 +1,534 @@
+From b7699835b23d7a4b87b0a4a14ad85ebabcbee1b2 Mon Sep 17 00:00:00 2001
+From: Zephyr <Zephyr73@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 04:30:47 -0500
+Subject: [PATCH 4/4] feat(about): add dual credits for RetroDrome patches and
+ original developers
+
+---
+ app/src/main/assets/contributors.json         |   2 +-
+ .../code/name/monkey/retromusic/Constants.kt  |   1 +
+ .../fragments/about/AboutFragment.kt          |  92 ++++------
+ .../layout-xlarge/fragment_about_content.xml  | 169 +++++++++++++-----
+ .../res/layout/fragment_about_content.xml     | 139 ++++++++++++--
+ app/src/main/res/values/strings.xml           |   7 +
+ 6 files changed, 299 insertions(+), 111 deletions(-)
+
+diff --git a/app/src/main/assets/contributors.json b/app/src/main/assets/contributors.json
+index 2833f9324..b435477b7 100644
+--- a/app/src/main/assets/contributors.json
++++ b/app/src/main/assets/contributors.json
+@@ -31,7 +31,7 @@
+   },
+   {
+     "name": "Lennart Glamann",
+-    "summary": "Play Store Banner & Images",
++    "summary": "App Banners & Graphics",
+     "link": "https://telegram.me/FlixbusLennart",
+     "image": "lenny.jpg"
+   },
+diff --git a/app/src/main/java/code/name/monkey/retromusic/Constants.kt b/app/src/main/java/code/name/monkey/retromusic/Constants.kt
+index 2f9cfe4ca..13a16fdb5 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/Constants.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/Constants.kt
+@@ -19,6 +19,7 @@ import android.provider.MediaStore
+ 
+ object Constants {
+     const val GITHUB_PROJECT = "https://github.com/Zephyr73/RetroDrome"
++    const val UPSTREAM_GITHUB_PROJECT = "https://github.com/RetroMusicPlayer/RetroMusicPlayer"
+     const val GITHUB_RELEASES = "https://github.com/Zephyr73/RetroDrome/releases"
+     const val FAQ_LINK = "https://github.com/Zephyr73/RetroDrome/blob/dev/FAQ.md"
+     const val USER_PROFILE = "profile.jpg"
+diff --git a/app/src/main/java/code/name/monkey/retromusic/fragments/about/AboutFragment.kt b/app/src/main/java/code/name/monkey/retromusic/fragments/about/AboutFragment.kt
+index 3e79d2669..112b1061b 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/fragments/about/AboutFragment.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/fragments/about/AboutFragment.kt
+@@ -17,10 +17,9 @@ package code.name.monkey.retromusic.fragments.about
+ import android.content.pm.PackageManager
+ import android.os.Bundle
+ import android.view.View
+-import androidx.core.app.ShareCompat
+ import androidx.fragment.app.Fragment
+-import androidx.recyclerview.widget.DefaultItemAnimator
+ import androidx.recyclerview.widget.LinearLayoutManager
++import code.name.monkey.retromusic.BuildConfig
+ import code.name.monkey.retromusic.Constants
+ import code.name.monkey.retromusic.R
+ import code.name.monkey.retromusic.adapter.ContributorAdapter
+@@ -39,7 +38,10 @@ class AboutFragment : Fragment(R.layout.fragment_about), View.OnClickListener {
+     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+         super.onViewCreated(view, savedInstanceState)
+         _binding = FragmentAboutBinding.bind(view)
+-        binding.aboutContent.cardOther.version.setSummary(getAppVersion())
++        binding.aboutContent.version.setSummary(getAppVersion())
++        binding.aboutContent.upstreamBase.setSummary(
++            getString(R.string.retrodrome_upstream_summary, BuildConfig.UPSTREAM_RETRO_VERSION)
++        )
+         setUpView()
+         loadContributors()
+ 
+@@ -51,79 +53,55 @@ class AboutFragment : Fragment(R.layout.fragment_about), View.OnClickListener {
+     }
+ 
+     private fun setUpView() {
+-        binding.aboutContent.cardRetroInfo.appGithub.setOnClickListener(this)
+-        binding.aboutContent.cardRetroInfo.faqLink.setOnClickListener(this)
+-        binding.aboutContent.cardRetroInfo.appRate.setOnClickListener(this)
+-        binding.aboutContent.cardRetroInfo.appTranslation.setOnClickListener(this)
+-        binding.aboutContent.cardRetroInfo.appShare.setOnClickListener(this)
+-        binding.aboutContent.cardRetroInfo.donateLink.setOnClickListener(this)
+-        binding.aboutContent.cardRetroInfo.bugReportLink.setOnClickListener(this)
+-
+-        binding.aboutContent.cardSocial.telegramLink.setOnClickListener(this)
+-        binding.aboutContent.cardSocial.twitterLink.setOnClickListener(this)
+-        binding.aboutContent.cardSocial.pinterestLink.setOnClickListener(this)
+-        binding.aboutContent.cardSocial.websiteLink.setOnClickListener(this)
++        binding.aboutContent.appGithub.setOnClickListener(this)
++        binding.aboutContent.changelog.setOnClickListener(this)
++        binding.aboutContent.openSource.setOnClickListener(this)
++        binding.aboutContent.patchAuthor.setOnClickListener(this)
++        binding.aboutContent.upstreamBase.setOnClickListener(this)
++    }
+ 
+-        binding.aboutContent.cardOther.changelog.setOnClickListener(this)
+-        binding.aboutContent.cardOther.openSource.setOnClickListener(this)
++    private fun loadContributors() {
++        val contributorAdapter = ContributorAdapter(emptyList())
++        binding.aboutContent.contributorsRecyclerView.apply {
++            layoutManager = LinearLayoutManager(requireContext())
++            adapter = contributorAdapter
++            isNestedScrollingEnabled = false
++        }
++        libraryViewModel.fetchContributors().observe(viewLifecycleOwner) { contributors ->
++            contributorAdapter.swapData(contributors)
++        }
+     }
+ 
+     override fun onClick(view: View) {
+         when (view.id) {
+-            R.id.pinterestLink -> openUrl(Constants.PINTEREST)
+-            R.id.faqLink -> openUrl(Constants.FAQ_LINK)
+-            R.id.telegramLink -> openUrl(Constants.APP_TELEGRAM_LINK)
+             R.id.appGithub -> openUrl(Constants.GITHUB_PROJECT)
+-            R.id.appTranslation -> openUrl(Constants.TRANSLATE)
+-            R.id.appRate -> openUrl(Constants.RATE_ON_GOOGLE_PLAY)
+-            R.id.appShare -> shareApp()
+-            R.id.donateLink -> NavigationUtil.goToSupportDevelopment(requireActivity())
+-            R.id.twitterLink -> openUrl(Constants.APP_TWITTER_LINK)
+             R.id.changelog -> NavigationUtil.gotoWhatNews(requireActivity())
+             R.id.openSource -> NavigationUtil.goToOpenSource(requireActivity())
+-            R.id.bugReportLink -> NavigationUtil.bugReport(requireActivity())
+-            R.id.websiteLink -> openUrl(Constants.WEBSITE)
++            R.id.patchAuthor -> openUrl(Constants.GITHUB_PROJECT)
++            R.id.upstreamBase -> openUrl(Constants.UPSTREAM_GITHUB_PROJECT)
+         }
+     }
+ 
++    override fun onDestroyView() {
++        super.onDestroyView()
++        _binding = null
++    }
++
+     private fun getAppVersion(): String {
++        val fallbackVersion =
++            "${BuildConfig.RETRODROME_VERSION} (based on ${BuildConfig.UPSTREAM_RETRO_VERSION})"
+         return try {
+             val packageInfo =
+                 requireActivity().packageManager.getPackageInfo(requireActivity().packageName, 0)
+-            packageInfo.versionName ?: "0.0.0"
++            packageInfo.versionName ?: fallbackVersion
+         } catch (e: PackageManager.NameNotFoundException) {
+             e.printStackTrace()
+-            "0.0.0"
++            fallbackVersion
+         }
+     }
+ 
+-    private fun shareApp() {
+-        ShareCompat.IntentBuilder(requireActivity()).setType("text/plain")
+-            .setChooserTitle(R.string.share_app)
+-            .setText(
+-                String.format(
+-                    java.util.Locale.getDefault(),
+-                    getString(R.string.app_share),
+-                    requireActivity().packageName
+-                )
+-            )
+-            .startChooser()
+-    }
+-
+-    private fun loadContributors() {
+-        val contributorAdapter = ContributorAdapter(emptyList())
+-        binding.aboutContent.cardCredit.recyclerView.apply {
+-            layoutManager = LinearLayoutManager(requireContext())
+-            itemAnimator = DefaultItemAnimator()
+-            adapter = contributorAdapter
+-        }
+-        libraryViewModel.fetchContributors().observe(viewLifecycleOwner) { contributors ->
+-            contributorAdapter.swapData(contributors)
+-        }
+-    }
+-
+-    override fun onDestroyView() {
+-        super.onDestroyView()
+-        _binding = null
++    companion object {
++        @Suppress("unused")
++        private val TAG: String = AboutFragment::class.java.simpleName
+     }
+ }
+diff --git a/app/src/main/res/layout-xlarge/fragment_about_content.xml b/app/src/main/res/layout-xlarge/fragment_about_content.xml
+index abdf72501..514f13362 100644
+--- a/app/src/main/res/layout-xlarge/fragment_about_content.xml
++++ b/app/src/main/res/layout-xlarge/fragment_about_content.xml
+@@ -1,46 +1,135 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<androidx.gridlayout.widget.GridLayout xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:grid="http://schemas.android.com/apk/res-auto"
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
+     android:layout_width="match_parent"
+     android:layout_height="wrap_content"
+-    android:paddingHorizontal="8dp"
+-    android:paddingTop="8dp"
+-    android:paddingBottom="@dimen/mini_player_height"
+-    grid:alignmentMode="alignBounds">
++    android:orientation="vertical"
++    android:paddingHorizontal="24dp"
++    android:paddingTop="12dp"
++    android:paddingBottom="@dimen/mini_player_height">
+ 
+-    <LinearLayout
+-        android:layout_width="0dp"
++    <com.google.android.material.card.MaterialCardView
++        style="@style/MaterialCardViewStroke"
++        android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+-        android:layout_marginEnd="4dp"
+-        android:orientation="vertical"
+-        grid:layout_column="0"
+-        grid:layout_columnWeight="1"
+-        grid:layout_row="0">
+-
+-        <include
+-            android:id="@+id/card_credit"
+-            layout="@layout/card_credit" />
+-
+-        <include
+-            android:id="@+id/card_social"
+-            layout="@layout/card_social" />
+-    </LinearLayout>
+-
+-    <LinearLayout
+-        android:layout_width="0dp"
++        app:cardCornerRadius="@dimen/about_card_radius">
++
++        <LinearLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="vertical">
++
++            <code.name.monkey.appthemehelper.common.views.ATEAccentTextView
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:paddingStart="?attr/listPreferredItemPaddingStart"
++                android:paddingTop="?attr/listPreferredItemPaddingStart"
++                android:paddingEnd="?attr/listPreferredItemPaddingEnd"
++                android:paddingBottom="4dp"
++                android:text="@string/action_about"
++                android:textAppearance="@style/TextViewNormal" />
++
++            <code.name.monkey.retromusic.views.ListItemView
++                android:id="@+id/version"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                app:listItemIcon="@drawable/ic_info_outline"
++                app:listItemTitle="@string/version" />
++
++            <code.name.monkey.retromusic.views.ListItemView
++                android:id="@+id/changelog"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                app:listItemIcon="@drawable/ic_file_edit"
++                app:listItemSummary="@string/changelog_summary"
++                app:listItemTitle="@string/changelog" />
++
++            <code.name.monkey.retromusic.views.ListItemView
++                android:id="@+id/appGithub"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                app:listItemIcon="@drawable/ic_github_circle"
++                app:listItemSummary="@string/retrodrome_github_summary"
++                app:listItemTitle="@string/git_hub" />
++
++            <code.name.monkey.retromusic.views.ListItemView
++                android:id="@+id/openSource"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                app:listItemIcon="@drawable/ic_license"
++                app:listItemSummary="@string/pref_summary_open_source_licences"
++                app:listItemTitle="@string/pref_title_open_source_licences" />
++        </LinearLayout>
++    </com.google.android.material.card.MaterialCardView>
++
++    <com.google.android.material.card.MaterialCardView
++        style="@style/MaterialCardViewStroke"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        app:cardCornerRadius="@dimen/about_card_radius">
++
++        <LinearLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="vertical">
++
++            <code.name.monkey.appthemehelper.common.views.ATEAccentTextView
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:paddingStart="?attr/listPreferredItemPaddingStart"
++                android:paddingTop="?attr/listPreferredItemPaddingStart"
++                android:paddingEnd="?attr/listPreferredItemPaddingEnd"
++                android:paddingBottom="4dp"
++                android:text="@string/about_patches_credit_title"
++                android:textAppearance="@style/TextViewNormal" />
++
++            <code.name.monkey.retromusic.views.ListItemView
++                android:id="@+id/patchAuthor"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                app:listItemIcon="@drawable/ic_account"
++                app:listItemSummary="@string/retrodrome_author_summary"
++                app:listItemTitle="@string/retrodrome_author_name" />
++
++            <code.name.monkey.retromusic.views.ListItemView
++                android:id="@+id/upstreamBase"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                app:listItemIcon="@drawable/ic_library_music"
++                app:listItemTitle="@string/retrodrome_upstream_title" />
++        </LinearLayout>
++    </com.google.android.material.card.MaterialCardView>
++
++    <com.google.android.material.card.MaterialCardView
++        style="@style/MaterialCardViewStroke"
++        android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+-        android:layout_marginStart="4dp"
+-        android:orientation="vertical"
+-        grid:layout_column="1"
+-        grid:layout_columnWeight="1"
+-        grid:layout_row="0">
+-
+-        <include
+-            android:id="@+id/card_retro_info"
+-            layout="@layout/card_retro_info" />
+-
+-        <include
+-            android:id="@+id/card_other"
+-            layout="@layout/card_other" />
+-    </LinearLayout>
+-</androidx.gridlayout.widget.GridLayout>
+\ No newline at end of file
++        android:layout_marginTop="12dp"
++        android:layout_marginBottom="16dp"
++        app:cardCornerRadius="@dimen/about_card_radius">
++
++        <LinearLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="vertical">
++
++            <code.name.monkey.appthemehelper.common.views.ATEAccentTextView
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:paddingStart="?attr/listPreferredItemPaddingStart"
++                android:paddingTop="?attr/listPreferredItemPaddingStart"
++                android:paddingEnd="?attr/listPreferredItemPaddingEnd"
++                android:paddingBottom="4dp"
++                android:text="@string/about_original_devs_title"
++                android:textAppearance="@style/TextViewNormal" />
++
++            <androidx.recyclerview.widget.RecyclerView
++                android:id="@+id/contributorsRecyclerView"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:nestedScrollingEnabled="false"
++                android:overScrollMode="never" />
++        </LinearLayout>
++    </com.google.android.material.card.MaterialCardView>
++</LinearLayout>
+diff --git a/app/src/main/res/layout/fragment_about_content.xml b/app/src/main/res/layout/fragment_about_content.xml
+index e3102723c..da5987684 100644
+--- a/app/src/main/res/layout/fragment_about_content.xml
++++ b/app/src/main/res/layout/fragment_about_content.xml
+@@ -1,24 +1,137 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
+     android:layout_width="match_parent"
+     android:layout_height="wrap_content"
+     android:orientation="vertical"
++    android:paddingTop="8dp"
+     android:paddingBottom="@dimen/mini_player_height">
+ 
+-    <include
+-        android:id="@+id/card_credit"
+-        layout="@layout/card_credit" />
++    <com.google.android.material.card.MaterialCardView
++        style="@style/MaterialCardViewStroke"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginHorizontal="16dp"
++        app:cardCornerRadius="@dimen/about_card_radius">
+ 
+-    <include
+-        android:id="@+id/card_retro_info"
+-        layout="@layout/card_retro_info" />
++        <LinearLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="vertical">
+ 
+-    <include
+-        android:id="@+id/card_social"
+-        layout="@layout/card_social" />
++            <code.name.monkey.appthemehelper.common.views.ATEAccentTextView
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:paddingStart="?attr/listPreferredItemPaddingStart"
++                android:paddingTop="?attr/listPreferredItemPaddingStart"
++                android:paddingEnd="?attr/listPreferredItemPaddingEnd"
++                android:paddingBottom="4dp"
++                android:text="@string/action_about"
++                android:textAppearance="@style/TextViewNormal" />
+ 
+-    <include
+-        android:id="@+id/card_other"
+-        layout="@layout/card_other" />
++            <code.name.monkey.retromusic.views.ListItemView
++                android:id="@+id/version"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                app:listItemIcon="@drawable/ic_info_outline"
++                app:listItemTitle="@string/version" />
+ 
+-</LinearLayout>
+\ No newline at end of file
++            <code.name.monkey.retromusic.views.ListItemView
++                android:id="@+id/changelog"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                app:listItemIcon="@drawable/ic_file_edit"
++                app:listItemSummary="@string/changelog_summary"
++                app:listItemTitle="@string/changelog" />
++
++            <code.name.monkey.retromusic.views.ListItemView
++                android:id="@+id/appGithub"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                app:listItemIcon="@drawable/ic_github_circle"
++                app:listItemSummary="@string/retrodrome_github_summary"
++                app:listItemTitle="@string/git_hub" />
++
++            <code.name.monkey.retromusic.views.ListItemView
++                android:id="@+id/openSource"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                app:listItemIcon="@drawable/ic_license"
++                app:listItemSummary="@string/pref_summary_open_source_licences"
++                app:listItemTitle="@string/pref_title_open_source_licences" />
++        </LinearLayout>
++    </com.google.android.material.card.MaterialCardView>
++
++    <com.google.android.material.card.MaterialCardView
++        style="@style/MaterialCardViewStroke"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginHorizontal="16dp"
++        android:layout_marginTop="12dp"
++        app:cardCornerRadius="@dimen/about_card_radius">
++
++        <LinearLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="vertical">
++
++            <code.name.monkey.appthemehelper.common.views.ATEAccentTextView
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:paddingStart="?attr/listPreferredItemPaddingStart"
++                android:paddingTop="?attr/listPreferredItemPaddingStart"
++                android:paddingEnd="?attr/listPreferredItemPaddingEnd"
++                android:paddingBottom="4dp"
++                android:text="@string/about_patches_credit_title"
++                android:textAppearance="@style/TextViewNormal" />
++
++            <code.name.monkey.retromusic.views.ListItemView
++                android:id="@+id/patchAuthor"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                app:listItemIcon="@drawable/ic_account"
++                app:listItemSummary="@string/retrodrome_author_summary"
++                app:listItemTitle="@string/retrodrome_author_name" />
++
++            <code.name.monkey.retromusic.views.ListItemView
++                android:id="@+id/upstreamBase"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                app:listItemIcon="@drawable/ic_library_music"
++                app:listItemTitle="@string/retrodrome_upstream_title" />
++        </LinearLayout>
++    </com.google.android.material.card.MaterialCardView>
++
++    <com.google.android.material.card.MaterialCardView
++        style="@style/MaterialCardViewStroke"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginHorizontal="16dp"
++        android:layout_marginTop="12dp"
++        android:layout_marginBottom="16dp"
++        app:cardCornerRadius="@dimen/about_card_radius">
++
++        <LinearLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="vertical">
++
++            <code.name.monkey.appthemehelper.common.views.ATEAccentTextView
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:paddingStart="?attr/listPreferredItemPaddingStart"
++                android:paddingTop="?attr/listPreferredItemPaddingStart"
++                android:paddingEnd="?attr/listPreferredItemPaddingEnd"
++                android:paddingBottom="4dp"
++                android:text="@string/about_original_devs_title"
++                android:textAppearance="@style/TextViewNormal" />
++
++            <androidx.recyclerview.widget.RecyclerView
++                android:id="@+id/contributorsRecyclerView"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:nestedScrollingEnabled="false"
++                android:overScrollMode="never" />
++        </LinearLayout>
++    </com.google.android.material.card.MaterialCardView>
++</LinearLayout>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index de4997b15..034110444 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -601,4 +601,11 @@
+     <string name="subsonic_status_tap_to_retry">Tap to retry</string>
+     <string name="subsonic_status_enable_hint">Turn on switch above to connect</string>
+     <string name="subsonic_status_configure_hint">Configure server URL and credentials below</string>
++    <string name="about_patches_credit_title">RetroDrome &amp; Patches</string>
++    <string name="about_original_devs_title">Original App Developers</string>
++    <string name="retrodrome_github_summary">View RetroDrome source code &amp; patches on GitHub</string>
++    <string name="retrodrome_author_name">Zephyr (Zephyr73)</string>
++    <string name="retrodrome_author_summary">Fork Maintainer &amp; Patch Author — Navidrome Sync, Lyrics &amp; Degoogling</string>
++    <string name="retrodrome_upstream_title">Retro Music Player</string>
++    <string name="retrodrome_upstream_summary">Original open-source upstream base (%1$s)</string>
+ </resources>
+-- 
+2.45.2.windows.1
+

@@ -1,68 +1,62 @@
 # AGENTS.md
 
-Guidance for coding agents working in this repository.
+Guidance for coding agents and AI harnesses working in this repository.
 
-## Project Shape
+## Project Overview
 
-- This is an Android music player, not a Compose or SwiftUI app.
-- Work from the repository root and use the checked-in Gradle wrapper.
+- **RetroDrome** (`Zephyr73/RetroDrome`) is a patch-maintained, degoogled fork of [Retro Music Player](https://github.com/RetroMusicPlayer/RetroMusicPlayer).
+- This is an Android XML + Fragments + ViewBinding + Material Components music player (not Jetpack Compose).
+- Work from the repository root using the checked-in Gradle wrapper.
 - Main modules are `:app` and `:appthemehelper`.
-- App code lives under `app/src/main/java/code/name/monkey/retromusic`.
-- Product flavors matter:
-  - `normal` contains Play Billing, Cast, and Play-only behavior.
-  - `fdroid` contains stubs or alternative implementations for store-free builds.
-- Keep flavor-specific code in `app/src/normal` or `app/src/fdroid`; do not reference normal-only classes from `main`.
+- Only the `fdroid` product flavor exists (`app/src/normal` has been removed). Do not introduce Google Play Services, Cast, Play Billing, GMS manifest metadata, or telemetry dependencies.
+
+## Deterministic Versioning Protocol (Important for AI Harnesses)
+
+All version metadata comes from a single source of truth: **`version.properties`** at the repository root:
+
+```properties
+retrodromeMajor=1
+retrodromeMinor=0
+retrodromePatch=1
+upstreamRetroVersion=7.0.3
+```
+
+`app/build.gradle.kts` reads `version.properties` and computes:
+- `versionCode = 1_000_000 + (retrodromeMajor * 10_000) + (retrodromeMinor * 100) + retrodromePatch`
+- `versionName = "$retrodromeMajor.$retrodromeMinor.$retrodromePatch (based on $upstreamRetroVersion)"`
+- `BuildConfig.RETRODROME_VERSION` and `BuildConfig.UPSTREAM_RETRO_VERSION`
+
+Rules for AI harnesses:
+1. Never hardcode version numbers or `versionCode` in `app/build.gradle.kts`, XML, docs, or Kotlin files.
+2. Always update `version.properties` when bumping a version or syncing an upstream release:
+   - Bugfix / patch tweak / upstream rebase: increment `retrodromePatch` (and update `upstreamRetroVersion` when rebasing).
+   - Feature release: increment `retrodromeMinor`, reset `retrodromePatch=0`.
+   - Breaking/major release: increment `retrodromeMajor`, reset `retrodromeMinor=0`, `retrodromePatch=0`.
+3. Only tag releases (`v<Major>.<Minor>.<Patch>`) matching `version.properties` — `.github/workflows/release.yml` enforces exact equality.
 
 ## Build And Verification
 
 - Use Java 21.
-- Prefer these checks before handing off code changes:
+- Standard checks before committing or exporting patches:
+  - `./gradlew testFdroidDebugUnitTest`
   - `./gradlew lint`
-  - `./gradlew app:assemble`
-- For a faster local loop, use focused module tasks such as:
-  - `./gradlew :app:assembleNormalDebug`
+  - `./gradlew :app:assembleFdroidRelease`
+- Faster local debug loop:
   - `./gradlew :app:assembleFdroidDebug`
-- CI currently validates wrapper integrity, `./gradlew lint`, and `./gradlew app:assemble`.
-- There is no substantial test suite in this checkout right now; do not invent broad test scaffolding for a narrow fix unless the change needs it.
 
-## Architecture Rules
+## Architecture & Patch Boundaries
 
-- `App.kt` owns app startup, Koin startup, billing, crash handling, shortcuts, wallpaper accent setup, and default preferences.
-- `MainModule.kt` is the dependency injection map. Add new repositories, services, and ViewModels there instead of constructing them ad hoc in UI code.
-- `Repository` and `RealRepository` are the app-level data facade. Prefer repository/ViewModel changes over direct data access from fragments or adapters.
-- Room state is in `RetroDatabase` and related DAOs/entities under `db/`. If a schema changes, add a real migration and wire it into `Room.databaseBuilder(...).addMigrations(...)`.
-- MediaStore, Room, tag editing, backup/restore, image decoding, and playlist operations must stay off the main thread. Prefer `viewModelScope` or lifecycle-aware scopes with `Dispatchers.IO`.
-- Avoid unowned background work from adapters, dialogs, or menu helpers. If existing code uses it, keep new work tighter and lifecycle-aware.
-- Keep UI state in ViewModels where possible. Fragments should coordinate views, navigation, and observers rather than becoming data/business logic owners.
-
-## Android UI Rules
-
-- This app uses XML layouts, Fragments, ViewBinding, Material Components, and Navigation/Safe Args. Match those patterns.
-- Reuse existing base fragments, adapters, dialogs, extensions, and helper utilities before adding new framework patterns.
-- Keep `app/src/main/res/navigation/*.xml` in sync with fragment argument changes.
-- Put user-visible strings in resources. Use `donottranslate.xml` only for non-translatable constants.
-- Respect the existing theme system: `appthemehelper`, Material attrs, `values/colors*.xml`, `values/styles*.xml`, dimensions, and night/resource qualifiers.
-- Avoid introducing Jetpack Compose for isolated screens unless the user explicitly asks for a larger UI migration.
-
-## Playback, Artwork, And Performance
-
-- Treat `MusicPlayerRemote`, `service/`, player fragments, widgets, Android Auto, notifications, and Cast as hot paths.
-- Do not block playback or service callbacks with disk, network, MediaStore, Room, or artwork work.
-- Use the existing Glide integration and `RetroGlideExtension` patterns for album art, artist art, palettes, widgets, and notifications.
-- Clear or replace long-lived Glide targets when updating widgets/notifications to avoid leaking stale targets.
-- Be cautious with large libraries: avoid repeated full-list sorting/filtering on the main thread and avoid decoding large artwork directly in render paths.
-- Do not add music downloading or streaming behavior; the app is a local music player.
-
-## Dependencies And Generated Files
-
-- Keep dependency versions in `gradle/libs.versions.toml`.
-- Use KSP-backed processors already configured for Room and Glide.
-- Do not edit generated outputs, `.gradle/`, build folders, IDE metadata, or signing/local property files.
-- Do not commit secrets such as `retro.properties`, `public.properties`, keystores, or API keys.
-
-## Change Hygiene
-
-- Start with `git status --short` and preserve unrelated user changes.
-- Keep changes scoped; do not perform broad rewrites, dependency upgrades, or style-only churn unless requested.
-- Match surrounding Kotlin/Java style and resource organization. This repo has both Kotlin and Java; prefer the local file's existing language and style.
-- For significant features or refactors, follow `CONTRIBUTING.md`: confirm the direction before investing in a large implementation.
+- **Keep changes simple, focused, and patch-clean**: RetroDrome maintains clear layered commits (`degoogle`, `navidrome-catalog`, `lyrics-romaji`, `about-dual-credits`) on top of `upstream/dev`.
+- **Dependency Injection**: `MainModule.kt` wires Retrofit services (`LrclibService`, `NeteaseService`), Room DBs (`RetroDatabase`, `MusicCatalogDatabase` v2, `LyricsCacheDatabase` v7), `LyricsRepository`, `MusicCatalogSyncEngine`, and ViewModels.
+- **Navidrome & Unified Catalog**:
+  - `MusicCatalogDatabase` (`UnifiedSongEntity`, `UnifiedAlbumEntity`, `UnifiedArtistEntity`, `UnifiedMusicDao`) merges local MediaStore and Subsonic server data using `CatalogKeyNormalizer` so tracks/albums never split across sources.
+  - Artwork uses `SubsonicCoverArt` + `SubsonicCoverArtLoader` registered in `RetroMusicGlideModule` with deterministic cache keys and optional self-signed SSL via `SubsonicClientFactory`.
+  - Keep database writes, MediaStore queries, and Subsonic network I/O on `Dispatchers.IO`. Never wipe cached server rows when offline or experiencing network errors.
+- **Lyrics & Romaji**:
+  - `LyricsRepository` caches under one canonical normalized key (`LyricsCacheDatabase` v7, `isManualSelection`, `offsetMs`) and deduplicates search results across Navidrome, LRCLIB, and NetEase via `LyricsScorer`.
+  - `RomajiConverter` uses Kuromoji (`com.atilika.kuromoji:kuromoji-ipadic`) + WanaKana (`dev.esnault.wanakana:wanakana-core`). Do not re-add homemade kana lookup tables.
+- **Patch Hygiene**:
+  - Never hand-edit `.patch` files under `patches/`. Edit source files cleanly and run `./scripts/export-patches.ps1` (Windows) or `./scripts/export-patches.sh` (Linux/macOS).
+  - Fork-only meta files (`README.md`, `AGENTS.md`, `INSTRUCTIONS.md`, `CONTRIBUTING.md`, `FAQ.md`, `.github/`, `scripts/`) are excluded from `patches/*.patch` so source patches apply cleanly onto upstream releases.
+  - Validate patch cleanliness onto upstream before finishing major work using `.\scripts\apply-patches.ps1 -CheckOnly` on an upstream worktree or `.\scripts\sync-upstream.ps1`.
+- **Secrets**: Never commit `retro.properties`, `public.properties`, keystores, or credentials.

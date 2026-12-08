@@ -7,36 +7,54 @@ on:
     branches: [ dev ]
 
 jobs:
-  check:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: gradle/actions/wrapper-validation@v4
-      - uses: actions/setup-java@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
         with:
-          distribution: 'zulu'
+          distribution: 'temurin'
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Lint Android
-        run: ./gradlew lint
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Unit Tests and Lint
+        run: ./gradlew testFdroidDebugUnitTest lint
+
+      - name: Upload Lint Report on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-results
+          path: app/build/reports/lint-results-*.html
+          if-no-files-found: ignore
 
   build:
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
         with:
-          distribution: 'zulu'
+          distribution: 'temurin'
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Build
-        run: ./gradlew app:assemble
-      - uses: actions/upload-artifact@v4
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Pure F-Droid Release APK
+        run: ./gradlew :app:assembleFdroidRelease
+
+      - name: Upload F-Droid Release APK
+        uses: actions/upload-artifact@v4
         with:
-          name: fdroid-release-apk
-          path: app/build/outputs/apk/fdroid/release/app-fdroid-release.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: normal-release-apk
-          path: app/build/outputs/apk/normal/release/app-normal-release.apk
+          name: RetroDrome-fdroid-release-apk
+          path: app/build/outputs/apk/fdroid/release/*.apk

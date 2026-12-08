@@ -1,0 +1,197 @@
+name: Upstream Sync & Auto-Patch
+
+on:
+  schedule:
+    # Check daily at 06:00 UTC for new upstream Retro Music Player releases
+    - cron: '0 6 * * *'
+  push:
+    branches: [ dev ]
+    paths:
+      - 'patches/**'
+      - '.github/workflows/upstream-sync-and-build.yml'
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: 'Upstream tag or branch (leave empty for latest v* release tag)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  sync-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout RetroDrome
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: dev
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      - name: Resolve Upstream Target and Check Sync Status
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/RetroMusicPlayer/RetroMusicPlayer.git 2>/dev/null || \
+            git remote set-url upstream https://github.com/RetroMusicPlayer/RetroMusicPlayer.git
+          git fetch upstream --tags --prune
+
+          REQUESTED_REF="${{ github.event.inputs.upstream_ref }}"
+          if [ -n "$REQUESTED_REF" ]; then
+            if git rev-parse "upstream/${REQUESTED_REF}" >/dev/null 2>&1; then
+              TARGET_REF="upstream/${REQUESTED_REF}"
+            else
+              TARGET_REF="$REQUESTED_REF"
+            fi
+          else
+            LATEST_TAG="$(git tag -l 'v*' --sort=-v:refname | head -n 1 || true)"
+            if [ -n "$LATEST_TAG" ]; then
+              TARGET_REF="$LATEST_TAG"
+            else
+              TARGET_REF="upstream/dev"
+            fi
+          fi
+
+          TARGET_SHA="$(git rev-parse "${TARGET_REF}^{commit}")"
+          UPSTREAM_VER="${TARGET_REF#upstream/}"
+          UPSTREAM_VER="${UPSTREAM_VER#v}"
+
+          if git merge-base --is-ancestor "$TARGET_SHA" HEAD; then
+            ALREADY_SYNCED="true"
+          else
+            ALREADY_SYNCED="false"
+          fi
+
+          echo "target_ref=$TARGET_REF" >> "$GITHUB_OUTPUT"
+          echo "target_sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+          echo "upstream_ver=$UPSTREAM_VER" >> "$GITHUB_OUTPUT"
+          echo "already_synced=$ALREADY_SYNCED" >> "$GITHUB_OUTPUT"
+          echo "Target: $TARGET_REF ($TARGET_SHA), already_synced=$ALREADY_SYNCED"
+
+      - name: Apply RetroDrome Patches to Upstream Tree
+        id: apply_patches
+        if: steps.resolve.outputs.already_synced == 'false' || github.event_name == 'push'
+        shell: bash
+        run: |
+          set -uo pipefail
+          TARGET_SHA="${{ steps.resolve.outputs.target_sha }}"
+          TARGET_REF="${{ steps.resolve.outputs.target_ref }}"
+
+          mkdir -p /tmp/retrodrome-patches /tmp/retrodrome-meta
+          cp patches/*.patch /tmp/retrodrome-patches/
+
+          # Preserve fork meta files (docs, workflows, scripts) separately from source patches
+          cp -r version.properties README.md AGENTS.md INSTRUCTIONS.md CONTRIBUTING.md FAQ.md \
+            ci_signing_setup.sh .gitignore .github scripts /tmp/retrodrome-meta/
+
+          SYNC_BRANCH="sync/upstream-$(echo "${TARGET_REF#upstream/}" | tr '/ ' '--')"
+          echo "sync_branch=$SYNC_BRANCH" >> "$GITHUB_OUTPUT"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B "$SYNC_BRANCH" "$TARGET_SHA"
+
+          FAILED_PATCH=""
+          for patch in /tmp/retrodrome-patches/*.patch; do
+            PATCH_NAME="$(basename "$patch")"
+            echo "Applying $PATCH_NAME..."
+            if ! git am --3way "$patch"; then
+              FAILED_PATCH="$PATCH_NAME"
+              echo "Conflict in $PATCH_NAME"
+              git am --abort || true
+              break
+            fi
+          done
+
+          if [ -n "$FAILED_PATCH" ]; then
+            echo "patch_status=conflict" >> "$GITHUB_OUTPUT"
+            echo "failed_patch=$FAILED_PATCH" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Restore fork metadata/workflows/docs from dev
+          cp /tmp/retrodrome-meta/version.properties /tmp/retrodrome-meta/README.md \
+            /tmp/retrodrome-meta/AGENTS.md /tmp/retrodrome-meta/INSTRUCTIONS.md \
+            /tmp/retrodrome-meta/CONTRIBUTING.md /tmp/retrodrome-meta/FAQ.md \
+            /tmp/retrodrome-meta/ci_signing_setup.sh /tmp/retrodrome-meta/.gitignore ./
+          rm -rf .github scripts
+          cp -r /tmp/retrodrome-meta/.github /tmp/retrodrome-meta/scripts ./
+
+          # Bump patch version and update upstreamRetroVersion when syncing a new release
+          if [ "${{ steps.resolve.outputs.already_synced }}" == "false" ]; then
+            source version.properties
+            NEW_PATCH=$((retrodromePatch + 1))
+            NEW_UPSTREAM="${{ steps.resolve.outputs.upstream_ver }}"
+            printf 'retrodromeMajor=%s\nretrodromeMinor=%s\nretrodromePatch=%s\nupstreamRetroVersion=%s\n' \
+              "$retrodromeMajor" "$retrodromeMinor" "$NEW_PATCH" "$NEW_UPSTREAM" > version.properties
+            echo "Updated version.properties: ${retrodromeMajor}.${retrodromeMinor}.${NEW_PATCH} (based on ${NEW_UPSTREAM})"
+          fi
+
+          chmod +x gradlew scripts/*.sh
+          ./scripts/export-patches.sh "$TARGET_SHA"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update fork metadata, version.properties, and exported patches"
+          fi
+          echo "patch_status=clean" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Gradle
+        if: steps.apply_patches.outputs.patch_status == 'clean'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Test, Lint, and Assemble Patched APK
+        if: steps.apply_patches.outputs.patch_status == 'clean'
+        run: ./gradlew testFdroidDebugUnitTest lint :app:assembleFdroidRelease
+
+      - name: Upload Patched APK Artifact
+        if: steps.apply_patches.outputs.patch_status == 'clean'
+        uses: actions/upload-artifact@v4
+        with:
+          name: RetroDrome-patched-fdroid-release
+          path: app/build/outputs/apk/fdroid/release/*.apk
+
+      - name: Open or Update Upstream Sync PR
+        if: steps.resolve.outputs.already_synced == 'false' && steps.apply_patches.outputs.patch_status == 'clean' && github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          SYNC_BRANCH="${{ steps.apply_patches.outputs.sync_branch }}"
+          TARGET_REF="${{ steps.resolve.outputs.target_ref }}"
+          git push -u origin "$SYNC_BRANCH" --force
+          source version.properties
+          PR_TITLE="chore(sync): rebase RetroDrome patches onto ${TARGET_REF}"
+          PR_BODY="$(printf 'Automated upstream sync against `%s`.\n\n- RetroDrome version: `%s.%s.%s (based on %s)`\n- Verification: `./gradlew testFdroidDebugUnitTest lint :app:assembleFdroidRelease` passed cleanly.\n- `patches/` refreshed against upstream commit.' \
+            "$TARGET_REF" "$retrodromeMajor" "$retrodromeMinor" "$retrodromePatch" "$upstreamRetroVersion")"
+
+          if gh pr list --head "$SYNC_BRANCH" --base dev --state open --json number --jq '.[0].number' | grep -q '[0-9]'; then
+            gh pr edit "$SYNC_BRANCH" --title "$PR_TITLE" --body "$PR_BODY"
+          else
+            gh pr create --base dev --head "$SYNC_BRANCH" --title "$PR_TITLE" --body "$PR_BODY"
+          fi
+
+      - name: Report Patch Conflict Issue
+        if: steps.apply_patches.outputs.patch_status == 'conflict'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          FAILED_PATCH="${{ steps.apply_patches.outputs.failed_patch }}"
+          TARGET_REF="${{ steps.resolve.outputs.target_ref }}"
+          TITLE="Upstream sync conflict on ${TARGET_REF} (${FAILED_PATCH})"
+          BODY="$(printf 'Automatic patch application failed while rebasing onto `%s` at patch `%s`.\n\nRun locally to resolve:\n```bash\ngit fetch upstream --tags\ngit checkout -b sync-fix %s\n./scripts/apply-patches.sh\n```\n\nWorkflow run: %s/%s/actions/runs/%s' \
+            "$TARGET_REF" "$FAILED_PATCH" "$TARGET_REF" "${{ github.server_url }}" "${{ github.repository }}" "${{ github.run_id }}")"
+          gh label create upstream-sync --color D93F0B --description "Automated upstream rebase status" 2>/dev/null || true
+          gh issue create --title "$TITLE" --body "$BODY" --label "upstream-sync"
+          exit 1

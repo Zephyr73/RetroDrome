@@ -1,8 +1,12 @@
-name: GitHub Release CI
+name: Release APK Build
 
 on:
   push:
-    tags: [ '*' ]
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
 
 env:
   SIGNING_KEYSTORE_GITHUB: ${{ secrets.SIGNING_KEYSTORE_GITHUB }}
@@ -13,19 +17,43 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+
+      - name: Verify Tag Matches version.properties
+        shell: bash
+        run: |
+          source version.properties
+          EXPECTED_TAG="v${retrodromeMajor}.${retrodromeMinor}.${retrodromePatch}"
+          ACTUAL_TAG="${GITHUB_REF_NAME}"
+          if [ "$ACTUAL_TAG" != "$EXPECTED_TAG" ]; then
+            echo "Error: Git tag ($ACTUAL_TAG) does not match version.properties ($EXPECTED_TAG)."
+            exit 1
+          fi
+          echo "Verified release version: $EXPECTED_TAG (based on upstream $upstreamRetroVersion)"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
         with:
-          distribution: 'zulu'
+          distribution: 'temurin'
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
+
       - name: Setup Signing
-        run: ./ci_signing_setup.sh
-      - name: Build
-        run: ./gradlew app:assemble
-      - name: Github Release
+        run: chmod +x ./ci_signing_setup.sh && ./ci_signing_setup.sh
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Unit Tests
+        run: ./gradlew testFdroidDebugUnitTest
+
+      - name: Build F-Droid Release APK
+        run: ./gradlew :app:assembleFdroidRelease
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
-            app/build/outputs/apk/fdroid/release/app-fdroid-release.apk
-            app/build/outputs/apk/normal/release/app-normal-release.apk
+            app/build/outputs/apk/fdroid/release/*.apk
+            patches/*.patch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

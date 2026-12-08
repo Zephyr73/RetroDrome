@@ -1,0 +1,1155 @@
+From 61e3ff19b2b91b176311e735fdca86468fb8191e Mon Sep 17 00:00:00 2001
+From: Zephyr <Zephyr73@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 04:30:17 -0500
+Subject: [PATCH 1/4] feat: configure pure F-Droid build, deterministic
+ versioning, and strip Google dependencies
+
+---
+ app/build.gradle.kts                          |  34 ++--
+ app/src/main/AndroidManifest.xml              |  13 --
+ .../code/name/monkey/retromusic/Constants.kt  |  15 +-
+ .../retromusic/activities/WhatsNewFragment.kt |   5 +-
+ .../activities/bugreport/BugReportActivity.kt |   2 +-
+ .../monkey/retromusic/util/PreferenceUtil.kt  |   4 +-
+ app/src/main/res/menu/menu_cast.xml           |  10 +-
+ app/src/main/res/menu/menu_main.xml           |  24 ++-
+ app/src/main/res/values/donottranslate.xml    |   2 +-
+ app/src/normal/AndroidManifest.xml            |  15 --
+ .../activities/base/AbsCastActivity.kt        |  94 ---------
+ .../name/monkey/retromusic/cast/CastHelper.kt |  50 -----
+ .../retromusic/cast/CastOptionsProvider.kt    |  25 ---
+ .../monkey/retromusic/cast/CastServerUtils.kt |  36 ----
+ .../cast/RetroSessionManagerListener.kt       |  14 --
+ .../monkey/retromusic/cast/RetroWebServer.kt  | 184 ------------------
+ .../retromusic/extensions/extensions.kt       |  55 ------
+ .../monkey/retromusic/service/CastPlayer.kt   | 111 -----------
+ .../name/monkey/retromusic/util/AppRater.kt   |  76 --------
+ app/src/normal/res/values/donottranslate.xml  |   4 -
+ gradle.properties                             |   3 +-
+ gradle/libs.versions.toml                     |  18 +-
+ version.properties                            |   4 +
+ 23 files changed, 59 insertions(+), 739 deletions(-)
+ delete mode 100644 app/src/normal/AndroidManifest.xml
+ delete mode 100644 app/src/normal/java/code/name/monkey/retromusic/activities/base/AbsCastActivity.kt
+ delete mode 100644 app/src/normal/java/code/name/monkey/retromusic/cast/CastHelper.kt
+ delete mode 100644 app/src/normal/java/code/name/monkey/retromusic/cast/CastOptionsProvider.kt
+ delete mode 100644 app/src/normal/java/code/name/monkey/retromusic/cast/CastServerUtils.kt
+ delete mode 100644 app/src/normal/java/code/name/monkey/retromusic/cast/RetroSessionManagerListener.kt
+ delete mode 100644 app/src/normal/java/code/name/monkey/retromusic/cast/RetroWebServer.kt
+ delete mode 100644 app/src/normal/java/code/name/monkey/retromusic/extensions/extensions.kt
+ delete mode 100644 app/src/normal/java/code/name/monkey/retromusic/service/CastPlayer.kt
+ delete mode 100644 app/src/normal/java/code/name/monkey/retromusic/util/AppRater.kt
+ delete mode 100644 app/src/normal/res/values/donottranslate.xml
+ create mode 100644 version.properties
+
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 2ce812c8d..e3f2b1bae 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,11 +20,19 @@ android {
+             useSupportLibrary = true
+         }
+ 
++        val versionProps = getProperties("version.properties")
++        val rdMajor = versionProps?.getProperty("retrodromeMajor")?.toIntOrNull() ?: 1
++        val rdMinor = versionProps?.getProperty("retrodromeMinor")?.toIntOrNull() ?: 0
++        val rdPatch = versionProps?.getProperty("retrodromePatch")?.toIntOrNull() ?: 1
++        val retrodromeVersion = "$rdMajor.$rdMinor.$rdPatch"
++        val upstreamRetroVersion = versionProps?.getProperty("upstreamRetroVersion") ?: "7.0.3"
++
+         applicationId = namespace
+-        versionCode = 10703
+-        versionName = "7.0.3"
++        versionCode = 1_000_000 + (rdMajor * 10_000) + (rdMinor * 100) + rdPatch
++        versionName = "$retrodromeVersion (based on $upstreamRetroVersion)"
+ 
+-        buildConfigField("String", "GOOGLE_PLAY_LICENSING_KEY", "\"${getProperty(getProperties("../public.properties"), "GOOGLE_PLAY_LICENSE_KEY")}\"")
++        buildConfigField("String", "RETRODROME_VERSION", "\"$retrodromeVersion\"")
++        buildConfigField("String", "UPSTREAM_RETRO_VERSION", "\"$upstreamRetroVersion\"")
+     }
+     val signingProperties = getProperties("retro.properties")
+     val theSigningConfig = if (signingProperties != null) {
+@@ -57,9 +65,6 @@ android {
+ 
+     flavorDimensions += "version"
+     productFlavors {
+-        create("normal") {
+-            dimension = "version"
+-        }
+         create("fdroid") {
+             dimension = "version"
+         }
+@@ -73,8 +78,12 @@ android {
+         resources {
+             excludes += listOf(
+                 "META-INF/LICENSE",
++                "META-INF/LICENSE.md",
+                 "META-INF/NOTICE",
+-                "META-INF/java.properties"
++                "META-INF/NOTICE.md",
++                "META-INF/java.properties",
++                "META-INF/CONTRIBUTORS.md",
++                "META-INF/*.md"
+             )
+         }
+     }
+@@ -109,14 +118,9 @@ dependencies {
+     implementation(libs.androidx.recyclerview)
+     implementation(libs.androidx.preference.ktx)
+     implementation(libs.androidx.core.ktx)
++    implementation(libs.androidx.media)
+     implementation(libs.androidx.palette.ktx)
+ 
+-    implementation(libs.androidx.mediarouter)
+-    //Cast Dependencies
+-    "normalImplementation"(libs.google.play.services.cast.framework)
+-    //WebServer by NanoHttpd
+-    "normalImplementation"(libs.nanohttpd)
+-
+     implementation(libs.androidx.navigation.runtime.ktx)
+     implementation(libs.androidx.navigation.fragment.ktx)
+     implementation(libs.androidx.navigation.ui.ktx)
+@@ -131,9 +135,6 @@ dependencies {
+ 
+     implementation(libs.androidx.core.splashscreen)
+ 
+-    "normalImplementation"(libs.google.feature.delivery)
+-    "normalImplementation"(libs.google.play.review)
+-
+     implementation(libs.android.material)
+ 
+     implementation(libs.retrofit)
+@@ -173,6 +174,7 @@ dependencies {
+     implementation(libs.tankery.circularSeekBar)
+ 
+     implementation(libs.androidx.exoplayer)
++    testImplementation(libs.junit)
+ }
+ 
+ fun getProperties(fileName: String): Properties? {
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 45c845167..3031dc3d0 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -49,19 +49,6 @@
+         android:theme="@style/Theme.RetroMusic.FollowSystem"
+         android:usesCleartextTraffic="true"
+         tools:ignore="UnusedAttribute">
+-        <service
+-            android:name="com.google.android.gms.metadata.ModuleDependencies"
+-            android:enabled="false"
+-            android:exported="false"
+-            tools:ignore="MissingClass">
+-            <intent-filter>
+-                <action android:name="com.google.android.gms.metadata.MODULE_DEPENDENCIES" />
+-            </intent-filter>
+-            <meta-data
+-                android:name="photopicker_activity:0:required"
+-                android:value="" />
+-        </service>
+-
+         <activity
+             android:name=".activities.MainActivity"
+             android:exported="true"
+diff --git a/app/src/main/java/code/name/monkey/retromusic/Constants.kt b/app/src/main/java/code/name/monkey/retromusic/Constants.kt
+index c3aa97c46..42d23572f 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/Constants.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/Constants.kt
+@@ -18,18 +18,11 @@ import android.provider.BaseColumns
+ import android.provider.MediaStore
+ 
+ object Constants {
+-    const val RATE_ON_GOOGLE_PLAY =
+-        "https://play.google.com/store/apps/details?id=code.name.monkey.retromusic"
+-    const val TRANSLATE = "https://crowdin.com/project/retromusicplayer"
+-    const val WEBSITE = "https://retromusic.app"
+-    const val GITHUB_PROJECT = "https://github.com/RetroMusicPlayer/RetroMusicPlayer"
+-    const val TELEGRAM_CHANGE_LOG = "https://t.me/retromusiclog"
++    const val GITHUB_PROJECT = "https://github.com/Zephyr73/RetroDrome"
++    const val GITHUB_RELEASES = "https://github.com/Zephyr73/RetroDrome/releases"
++    const val FAQ_LINK = "https://github.com/Zephyr73/RetroDrome/blob/dev/FAQ.md"
+     const val USER_PROFILE = "profile.jpg"
+     const val USER_BANNER = "banner.jpg"
+-    const val APP_TELEGRAM_LINK = "https://t.me/retromusicapp/"
+-    const val APP_TWITTER_LINK = "https://twitter.com/retromusicapp"
+-    const val FAQ_LINK = "https://github.com/RetroMusicPlayer/RetroMusicPlayer/blob/master/FAQ.md"
+-    const val PINTEREST = "https://in.pinterest.com/retromusicapp/"
+     const val AUDIO_SCROBBLER_URL = "https://ws.audioscrobbler.com/2.0/"
+ 
+     const val IS_MUSIC =
+@@ -162,4 +155,4 @@ const val PAUSE_HISTORY = "pause_history"
+ const val MANAGE_AUDIO_FOCUS = "manage_audio_focus"
+ const val SWIPE_DOWN_DISMISS = "swipe_to_dismiss"
+ const val ENABLE_SEARCH_PLAYLIST= "enable_search_playlist"
+-const val SCROLL_TO_PLAYING_SONG = "scroll_to_playing_song"
+\ No newline at end of file
++const val SCROLL_TO_PLAYING_SONG = "scroll_to_playing_song"
+diff --git a/app/src/main/java/code/name/monkey/retromusic/activities/WhatsNewFragment.kt b/app/src/main/java/code/name/monkey/retromusic/activities/WhatsNewFragment.kt
+index 19b4f25a4..432f90c21 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/activities/WhatsNewFragment.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/activities/WhatsNewFragment.kt
+@@ -22,6 +22,7 @@ import code.name.monkey.appthemehelper.util.ColorUtil.lightenColor
+ import code.name.monkey.appthemehelper.util.MaterialValueHelper.getPrimaryTextColor
+ import code.name.monkey.retromusic.BuildConfig
+ import code.name.monkey.retromusic.Constants
++import code.name.monkey.retromusic.R
+ import code.name.monkey.retromusic.databinding.FragmentWhatsNewBinding
+ import code.name.monkey.retromusic.extensions.accentColor
+ import code.name.monkey.retromusic.extensions.openUrl
+@@ -104,8 +105,10 @@ class WhatsNewFragment : BottomSheetDialogFragment() {
+             )
+         }
+         setChangelogRead(requireContext())
++        binding.tgFab.setText(R.string.git_hub)
++        binding.tgFab.setIconResource(R.drawable.ic_github_circle)
+         binding.tgFab.setOnClickListener {
+-            openUrl(Constants.TELEGRAM_CHANGE_LOG)
++            openUrl(Constants.GITHUB_RELEASES)
+         }
+         binding.tgFab.accentColor()
+         binding.tgFab.shrink()
+diff --git a/app/src/main/java/code/name/monkey/retromusic/activities/bugreport/BugReportActivity.kt b/app/src/main/java/code/name/monkey/retromusic/activities/bugreport/BugReportActivity.kt
+index b37c115bb..e0371e01a 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/activities/bugreport/BugReportActivity.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/activities/bugreport/BugReportActivity.kt
+@@ -86,6 +86,6 @@ open class BugReportActivity : AbsThemeActivity() {
+ 
+     companion object {
+         private const val ISSUE_TRACKER_LINK =
+-            "https://github.com/RetroMusicPlayer/RetroMusicPlayer/issues"
++            "https://github.com/Zephyr73/RetroDrome/issues"
+     }
+ }
+diff --git a/app/src/main/java/code/name/monkey/retromusic/util/PreferenceUtil.kt b/app/src/main/java/code/name/monkey/retromusic/util/PreferenceUtil.kt
+index 0773ca1c2..4ecab9610 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/util/PreferenceUtil.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/util/PreferenceUtil.kt
+@@ -236,7 +236,7 @@ object PreferenceUtil {
+     private val autoDownloadImagesPolicy
+         get() = sharedPreferences.getStringOrDefault(
+             AUTO_DOWNLOAD_IMAGES_POLICY,
+-            "only_wifi"
++            "never"
+         )
+ 
+     var albumArtistsOnly
+@@ -442,7 +442,7 @@ object PreferenceUtil {
+     fun isAllowedToDownloadMetadata(context: Context): Boolean {
+         return when (autoDownloadImagesPolicy) {
+             "always" -> true
+-            "only_wifi" -> {
++            "never" -> {
+                 val connectivityManager = context.getSystemService<ConnectivityManager>()
+                 val network = connectivityManager?.activeNetwork
+                 val capabilities = connectivityManager?.getNetworkCapabilities(network)
+diff --git a/app/src/main/res/menu/menu_cast.xml b/app/src/main/res/menu/menu_cast.xml
+index b9a1383e9..0b53ac4de 100644
+--- a/app/src/main/res/menu/menu_cast.xml
++++ b/app/src/main/res/menu/menu_cast.xml
+@@ -1,11 +1,3 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<menu xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:app="http://schemas.android.com/apk/res-auto">
+-
+-    <item
+-        android:id="@+id/action_cast"
+-        android:title="@string/action_cast"
+-        app:actionProviderClass="androidx.mediarouter.app.MediaRouteActionProvider"
+-        app:showAsAction="always" />
+-
++<menu xmlns:android="http://schemas.android.com/apk/res/android">
+ </menu>
+\ No newline at end of file
+diff --git a/app/src/main/res/menu/menu_main.xml b/app/src/main/res/menu/menu_main.xml
+index bcd775745..dfb570995 100644
+--- a/app/src/main/res/menu/menu_main.xml
++++ b/app/src/main/res/menu/menu_main.xml
+@@ -85,15 +85,29 @@
+         app:showAsAction="never">
+         <menu></menu>
+     </item>
++    <item
++        android:id="@+id/action_library_filter"
++        android:icon="@drawable/ic_filter_list"
++        android:title="@string/action_library_filter"
++        app:showAsAction="never">
++        <menu>
++            <group android:checkableBehavior="single">
++                <item
++                    android:id="@+id/action_filter_all"
++                    android:title="@string/filter_all" />
++                <item
++                    android:id="@+id/action_filter_local"
++                    android:title="@string/filter_local_only" />
++                <item
++                    android:id="@+id/action_filter_server"
++                    android:title="@string/filter_server_only" />
++            </group>
++        </menu>
++    </item>
+     <item
+         android:orderInCategory="10"
+         android:id="@+id/action_settings"
+         android:icon="@drawable/ic_settings"
+         android:title="@string/action_settings"
+         app:showAsAction="never" />
+-    <item
+-        android:id="@+id/action_cast"
+-        android:title="@string/action_cast"
+-        app:actionProviderClass="androidx.mediarouter.app.MediaRouteActionProvider"
+-        app:showAsAction="always" />
+ </menu>
+\ No newline at end of file
+diff --git a/app/src/main/res/values/donottranslate.xml b/app/src/main/res/values/donottranslate.xml
+index 73338145a..ff7cfa150 100755
+--- a/app/src/main/res/values/donottranslate.xml
++++ b/app/src/main/res/values/donottranslate.xml
+@@ -17,5 +17,5 @@
+     <string name="sort_order_album_artist">@string/album_artist</string>
+     <string name="app_widget_circle_name">@string/circle</string>
+ 
+-    <string name="download_policy">always</string>
++    <string name="download_policy">never</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/normal/AndroidManifest.xml b/app/src/normal/AndroidManifest.xml
+deleted file mode 100644
+index 436411ce2..000000000
+--- a/app/src/normal/AndroidManifest.xml
++++ /dev/null
+@@ -1,15 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:tools="http://schemas.android.com/tools">
+-
+-    <application tools:ignore="MissingApplicationIcon">
+-        <meta-data
+-            android:name="com.android.vending.splits.required"
+-            android:value="true" />
+-
+-        <!-- ChromeCast -->
+-        <meta-data
+-            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+-            android:value="code.name.monkey.retromusic.cast.CastOptionsProvider" />
+-    </application>
+-</manifest>
+diff --git a/app/src/normal/java/code/name/monkey/retromusic/activities/base/AbsCastActivity.kt b/app/src/normal/java/code/name/monkey/retromusic/activities/base/AbsCastActivity.kt
+deleted file mode 100644
+index 4a2f3aaea..000000000
+--- a/app/src/normal/java/code/name/monkey/retromusic/activities/base/AbsCastActivity.kt
++++ /dev/null
+@@ -1,94 +0,0 @@
+-package code.name.monkey.retromusic.activities.base
+-
+-import code.name.monkey.retromusic.cast.RetroSessionManagerListener
+-import code.name.monkey.retromusic.cast.RetroWebServer
+-import code.name.monkey.retromusic.helper.MusicPlayerRemote
+-import code.name.monkey.retromusic.service.CastPlayer
+-import com.google.android.gms.cast.framework.CastContext
+-import com.google.android.gms.cast.framework.CastSession
+-import com.google.android.gms.common.ConnectionResult
+-import com.google.android.gms.common.GoogleApiAvailability
+-import org.koin.android.ext.android.inject
+-
+-
+-abstract class AbsCastActivity : AbsSlidingMusicPanelActivity() {
+-
+-    private var mCastSession: CastSession? = null
+-    private val sessionManager by lazy {
+-        CastContext.getSharedInstance(this).sessionManager
+-    }
+-
+-    private val webServer: RetroWebServer by inject()
+-
+-    private val playServicesAvailable: Boolean by lazy {
+-        try {
+-            GoogleApiAvailability
+-                .getInstance().isGooglePlayServicesAvailable(this) == ConnectionResult.SUCCESS
+-        } catch (e: Exception) {
+-            false
+-        }
+-    }
+-
+-    private val sessionManagerListener by lazy {
+-        object : RetroSessionManagerListener {
+-            override fun onSessionStarting(castSession: CastSession) {
+-                webServer.start()
+-            }
+-
+-            override fun onSessionStarted(castSession: CastSession, p1: String) {
+-                invalidateOptionsMenu()
+-                mCastSession = castSession
+-                MusicPlayerRemote.switchToRemotePlayback(CastPlayer(castSession))
+-            }
+-
+-            override fun onSessionEnded(castSession: CastSession, p1: Int) {
+-                invalidateOptionsMenu()
+-                if (mCastSession == castSession) {
+-                    mCastSession = null
+-                }
+-                MusicPlayerRemote.switchToLocalPlayback()
+-                webServer.stop()
+-            }
+-
+-            override fun onSessionResumed(castSession: CastSession, p1: Boolean) {
+-                invalidateOptionsMenu()
+-                mCastSession = castSession
+-                webServer.start()
+-                MusicPlayerRemote.switchToRemotePlayback(CastPlayer(castSession))
+-            }
+-
+-            override fun onSessionSuspended(castSession: CastSession, p1: Int) {
+-                invalidateOptionsMenu()
+-                if (mCastSession == castSession) {
+-                    mCastSession = null
+-                }
+-                MusicPlayerRemote.switchToLocalPlayback()
+-                webServer.stop()
+-            }
+-        }
+-    }
+-
+-    override fun onResume() {
+-        super.onResume()
+-        if (playServicesAvailable) {
+-            sessionManager.addSessionManagerListener(
+-                sessionManagerListener,
+-                CastSession::class.java
+-            )
+-            if (mCastSession == null) {
+-                mCastSession = sessionManager.currentCastSession
+-            }
+-        }
+-    }
+-
+-    override fun onPause() {
+-        super.onPause()
+-        if (playServicesAvailable) {
+-            sessionManager.removeSessionManagerListener(
+-                sessionManagerListener,
+-                CastSession::class.java
+-            )
+-            mCastSession = null
+-        }
+-    }
+-}
+\ No newline at end of file
+diff --git a/app/src/normal/java/code/name/monkey/retromusic/cast/CastHelper.kt b/app/src/normal/java/code/name/monkey/retromusic/cast/CastHelper.kt
+deleted file mode 100644
+index 68803f50e..000000000
+--- a/app/src/normal/java/code/name/monkey/retromusic/cast/CastHelper.kt
++++ /dev/null
+@@ -1,50 +0,0 @@
+-package code.name.monkey.retromusic.cast
+-
+-import androidx.core.net.toUri
+-import code.name.monkey.retromusic.cast.RetroWebServer.Companion.MIME_TYPE_AUDIO
+-import code.name.monkey.retromusic.cast.RetroWebServer.Companion.PART_COVER_ART
+-import code.name.monkey.retromusic.cast.RetroWebServer.Companion.PART_SONG
+-import code.name.monkey.retromusic.model.Song
+-import code.name.monkey.retromusic.util.RetroUtil
+-import com.google.android.gms.cast.MediaInfo
+-import com.google.android.gms.cast.MediaInfo.STREAM_TYPE_BUFFERED
+-import com.google.android.gms.cast.MediaMetadata
+-import com.google.android.gms.cast.MediaMetadata.*
+-import com.google.android.gms.common.images.WebImage
+-import java.net.MalformedURLException
+-import java.net.URL
+-
+-object CastHelper {
+-
+-    private const val CAST_MUSIC_METADATA_ID = "metadata_id"
+-    private const val CAST_MUSIC_METADATA_ALBUM_ID = "metadata_album_id"
+-    private const val CAST_URL_PROTOCOL = "http"
+-
+-    fun Song.toMediaInfo(): MediaInfo? {
+-        val song = this
+-        val baseUrl: URL
+-        try {
+-            baseUrl = URL(CAST_URL_PROTOCOL, RetroUtil.getIpAddress(true), getCurrentServerPort(), "")
+-        } catch (e: MalformedURLException) {
+-            return null
+-        }
+-
+-        val songUrl = "$baseUrl/$PART_SONG?id=${song.id}"
+-        val albumArtUrl = "$baseUrl/$PART_COVER_ART?id=${song.albumId}"
+-        val musicMetadata = MediaMetadata(MEDIA_TYPE_MUSIC_TRACK).apply {
+-            putInt(CAST_MUSIC_METADATA_ID, song.id.toInt())
+-            putInt(CAST_MUSIC_METADATA_ALBUM_ID, song.albumId.toInt())
+-            putString(KEY_TITLE, song.title)
+-            putString(KEY_ARTIST, song.artistName)
+-            putString(KEY_ALBUM_TITLE, song.albumName)
+-            putInt(KEY_TRACK_NUMBER, song.trackNumber)
+-            addImage(WebImage(albumArtUrl.toUri()))
+-        }
+-        return MediaInfo.Builder(songUrl).apply {
+-            setStreamType(STREAM_TYPE_BUFFERED)
+-            setContentType(MIME_TYPE_AUDIO)
+-            setMetadata(musicMetadata)
+-            setStreamDuration(song.duration)
+-        }.build()
+-    }
+-}
+\ No newline at end of file
+diff --git a/app/src/normal/java/code/name/monkey/retromusic/cast/CastOptionsProvider.kt b/app/src/normal/java/code/name/monkey/retromusic/cast/CastOptionsProvider.kt
+deleted file mode 100644
+index 6ebc71010..000000000
+--- a/app/src/normal/java/code/name/monkey/retromusic/cast/CastOptionsProvider.kt
++++ /dev/null
+@@ -1,25 +0,0 @@
+-@file:Suppress("unused")
+-
+-package code.name.monkey.retromusic.cast
+-
+-import android.content.Context
+-import com.google.android.gms.cast.CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID
+-import com.google.android.gms.cast.framework.CastOptions
+-import com.google.android.gms.cast.framework.OptionsProvider
+-import com.google.android.gms.cast.framework.SessionProvider
+-import com.google.android.gms.cast.framework.media.CastMediaOptions
+-
+-
+-class CastOptionsProvider : OptionsProvider {
+-    override fun getCastOptions(context: Context): CastOptions {
+-        val mediaOptions = CastMediaOptions.Builder().setNotificationOptions(null).build()
+-        return CastOptions.Builder()
+-            .setReceiverApplicationId(DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)
+-            .setCastMediaOptions(mediaOptions)
+-            .build()
+-    }
+-
+-    override fun getAdditionalSessionProviders(context: Context): MutableList<SessionProvider>? {
+-        return null
+-    }
+-}
+\ No newline at end of file
+diff --git a/app/src/normal/java/code/name/monkey/retromusic/cast/CastServerUtils.kt b/app/src/normal/java/code/name/monkey/retromusic/cast/CastServerUtils.kt
+deleted file mode 100644
+index b364877d9..000000000
+--- a/app/src/normal/java/code/name/monkey/retromusic/cast/CastServerUtils.kt
++++ /dev/null
+@@ -1,36 +0,0 @@
+-package code.name.monkey.retromusic.cast
+-
+-import android.util.Log
+-import java.net.ServerSocket
+-
+-object CastServerUtils {
+-    private const val TAG = "CastServer"
+-    
+-    fun isPortAvailable(port: Int): Boolean {
+-        return try {
+-            ServerSocket(port).use { true }
+-        } catch (e: Exception) {
+-            logError("Port $port is not available: ${e.message}")
+-            false
+-        }
+-    }
+-    
+-    fun findAvailablePort(startPort: Int, endPort: Int = startPort + 10): Int {
+-        for (port in startPort..endPort) {
+-            if (isPortAvailable(port)) {
+-                logInfo("Found available port: $port")
+-                return port
+-            }
+-        }
+-        logError("No available ports found in range $startPort-$endPort")
+-        return -1
+-    }
+-    
+-    fun logInfo(message: String) {
+-        Log.i(TAG, message)
+-    }
+-    
+-    fun logError(message: String) {
+-        Log.e(TAG, message)
+-    }
+-} 
+\ No newline at end of file
+diff --git a/app/src/normal/java/code/name/monkey/retromusic/cast/RetroSessionManagerListener.kt b/app/src/normal/java/code/name/monkey/retromusic/cast/RetroSessionManagerListener.kt
+deleted file mode 100644
+index 020dd21b2..000000000
+--- a/app/src/normal/java/code/name/monkey/retromusic/cast/RetroSessionManagerListener.kt
++++ /dev/null
+@@ -1,14 +0,0 @@
+-package code.name.monkey.retromusic.cast
+-
+-import com.google.android.gms.cast.framework.CastSession
+-import com.google.android.gms.cast.framework.SessionManagerListener
+-
+-interface RetroSessionManagerListener : SessionManagerListener<CastSession> {
+-    override fun onSessionResuming(p0: CastSession, p1: String) {}
+-
+-    override fun onSessionStartFailed(p0: CastSession, p1: Int) {}
+-
+-    override fun onSessionResumeFailed(p0: CastSession, p1: Int) {}
+-
+-    override fun onSessionEnding(castSession: CastSession) {}
+-}
+\ No newline at end of file
+diff --git a/app/src/normal/java/code/name/monkey/retromusic/cast/RetroWebServer.kt b/app/src/normal/java/code/name/monkey/retromusic/cast/RetroWebServer.kt
+deleted file mode 100644
+index 609609eed..000000000
+--- a/app/src/normal/java/code/name/monkey/retromusic/cast/RetroWebServer.kt
++++ /dev/null
+@@ -1,184 +0,0 @@
+-package code.name.monkey.retromusic.cast
+-
+-import android.content.Context
+-import code.name.monkey.retromusic.util.MusicUtil
+-import code.name.monkey.retromusic.util.RetroUtil
+-import fi.iki.elonen.NanoHTTPD
+-import fi.iki.elonen.NanoHTTPD.Response.Status
+-import java.io.*
+-
+-const val DEFAULT_SERVER_PORT = 9090
+-private var currentServerPort = DEFAULT_SERVER_PORT
+-
+-class RetroWebServer(val context: Context) : NanoHTTPD(findAndInitializePort()) {
+-    companion object {
+-        private const val MIME_TYPE_IMAGE = "image/jpg"
+-        const val MIME_TYPE_AUDIO = "audio/mp3"
+-
+-        const val PART_COVER_ART = "coverart"
+-        const val PART_SONG = "song"
+-        const val PARAM_ID = "id"
+-        
+-        private fun findAndInitializePort(): Int {
+-            return if (CastServerUtils.isPortAvailable(DEFAULT_SERVER_PORT)) {
+-                CastServerUtils.logInfo("Using default port: $DEFAULT_SERVER_PORT")
+-                DEFAULT_SERVER_PORT
+-            } else {
+-                val port = CastServerUtils.findAvailablePort(DEFAULT_SERVER_PORT)
+-                if (port != -1) {
+-                    CastServerUtils.logInfo("Using alternative port: $port")
+-                    currentServerPort = port
+-                    port
+-                } else {
+-                    CastServerUtils.logError("Failed to find available port, using default")
+-                    DEFAULT_SERVER_PORT
+-                }
+-            }
+-        }
+-    }
+-
+-    override fun start() {
+-        try {
+-            super.start()
+-            val ipAddress = RetroUtil.getIpAddress(true)
+-            CastServerUtils.logInfo("Server started successfully on port $currentServerPort with IP: $ipAddress")
+-        } catch (e: Exception) {
+-            CastServerUtils.logError("Failed to start server: ${e.message}")
+-            throw e
+-        }
+-    }
+-
+-    override fun stop() {
+-        try {
+-            super.stop()
+-            CastServerUtils.logInfo("Server stopped")
+-        } catch (e: Exception) {
+-            CastServerUtils.logError("Error stopping server: ${e.message}")
+-        }
+-    }
+-
+-    override fun serve(session: IHTTPSession?): Response {
+-        try {
+-            CastServerUtils.logInfo("Received request: ${session?.uri} from ${session?.remoteIpAddress}")
+-            CastServerUtils.logInfo("Headers: ${session?.headers}")
+-            
+-            if (session?.uri?.contains(PART_COVER_ART) == true) {
+-                val albumId = session.parameters?.get(PARAM_ID)?.get(0) ?: return errorResponse("Missing album ID")
+-                val albumArtUri = MusicUtil.getMediaStoreAlbumCoverUri(albumId.toLong())
+-                val fis: InputStream?
+-                try {
+-                    fis = context.contentResolver.openInputStream(albumArtUri)
+-                    CastServerUtils.logInfo("Serving album art for ID: $albumId")
+-                } catch (e: FileNotFoundException) {
+-                    CastServerUtils.logError("Album art not found for ID: $albumId - ${e.message}")
+-                    return errorResponse("Album art not found")
+-                }
+-                return newChunkedResponse(Status.OK, MIME_TYPE_IMAGE, fis)
+-            } else if (session?.uri?.contains(PART_SONG) == true) {
+-                val songId = session.parameters?.get(PARAM_ID)?.get(0) ?: return errorResponse("Missing song ID")
+-                val songUri = MusicUtil.getSongFileUri(songId.toLong())
+-                val songPath = MusicUtil.getSongFilePath(context, songUri)
+-                val song = File(songPath)
+-                
+-                if (!song.exists()) {
+-                    CastServerUtils.logError("Song file not found: $songPath")
+-                    return errorResponse("Song file not found")
+-                }
+-                
+-                CastServerUtils.logInfo("Serving song: $songPath (${song.length()} bytes)")
+-                return serveFile(session.headers!!, song, MIME_TYPE_AUDIO)
+-            }
+-            
+-            CastServerUtils.logError("Invalid request URI: ${session?.uri}")
+-            return newFixedLengthResponse(Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
+-        } catch (e: Exception) {
+-            CastServerUtils.logError("Error serving request: ${e.message}")
+-            return errorResponse("Internal server error")
+-        }
+-    }
+-
+-    private fun serveFile(
+-        header: MutableMap<String, String>,
+-        file: File,
+-        mime: String
+-    ): Response {
+-        var res: Response
+-        try {
+-            CastServerUtils.logInfo("Serving file: ${file.path} with MIME type: $mime")
+-            CastServerUtils.logInfo("Request headers: $header")
+-            
+-            var startFrom: Long = 0
+-            var endAt: Long = -1
+-            var range = header["range"]
+-            if (range != null) {
+-                CastServerUtils.logInfo("Range request: $range")
+-                if (range.startsWith("bytes=")) {
+-                    range = range.substring("bytes=".length)
+-                    val minus = range.indexOf('-')
+-                    try {
+-                        if (minus > 0) {
+-                            startFrom = range.substring(0, minus).toLong()
+-                            endAt = range.substring(minus + 1).toLong()
+-                            CastServerUtils.logInfo("Parsed range - start: $startFrom, end: $endAt")
+-                        }
+-                    } catch (e: NumberFormatException) {
+-                        CastServerUtils.logError("Failed to parse range: ${e.message}")
+-                    }
+-                }
+-            }
+-
+-            val fileLen = file.length()
+-            if (range != null && startFrom >= 0) {
+-                if (startFrom >= fileLen) {
+-                    CastServerUtils.logError("Requested range start ($startFrom) exceeds file length ($fileLen)")
+-                    res = newFixedLengthResponse(Status.RANGE_NOT_SATISFIABLE, MIME_PLAINTEXT, "")
+-                    res.addHeader("Content-Range", "bytes 0-0/$fileLen")
+-                } else {
+-                    if (endAt < 0) {
+-                        endAt = fileLen - 1
+-                    }
+-                    var newLen = endAt - startFrom + 1
+-                    if (newLen < 0) {
+-                        newLen = 0
+-                    }
+-                    val dataLen = newLen
+-                    val fis: FileInputStream = object : FileInputStream(file) {
+-                        @Throws(IOException::class)
+-                        override fun available(): Int {
+-                            return dataLen.toInt()
+-                        }
+-                    }
+-                    fis.skip(startFrom)
+-                    res = newChunkedResponse(Status.PARTIAL_CONTENT, mime, fis)
+-                    res.addHeader("Content-Length", "" + dataLen)
+-                    res.addHeader("Content-Range", "bytes $startFrom-$endAt/$fileLen")
+-                    CastServerUtils.logInfo("Serving partial content: bytes $startFrom-$endAt/$fileLen")
+-                }
+-            } else {
+-                res = newFixedLengthResponse(Status.OK, mime, file.inputStream(), file.length())
+-                res.addHeader("Accept-Ranges", "bytes")
+-                res.addHeader("Content-Length", "" + fileLen)
+-                CastServerUtils.logInfo("Serving full file: $fileLen bytes")
+-            }
+-            
+-            // Add CORS headers to allow Cast device access
+-            res.addHeader("Access-Control-Allow-Origin", "*")
+-            res.addHeader("Access-Control-Allow-Methods", "GET, HEAD")
+-            res.addHeader("Access-Control-Allow-Headers", "Range")
+-            
+-            return res
+-        } catch (ioe: IOException) {
+-            val errorMsg = "Failed to read file: ${ioe.message}"
+-            CastServerUtils.logError(errorMsg)
+-            res = newFixedLengthResponse(Status.FORBIDDEN, MIME_PLAINTEXT, "FORBIDDEN: $errorMsg")
+-        }
+-        return res
+-    }
+-
+-    private fun errorResponse(message: String = "Error Occurred"): Response {
+-        CastServerUtils.logError("Returning error response: $message")
+-        return newFixedLengthResponse(Status.INTERNAL_ERROR, MIME_PLAINTEXT, message)
+-    }
+-}
+-
+-fun getCurrentServerPort(): Int = currentServerPort
+\ No newline at end of file
+diff --git a/app/src/normal/java/code/name/monkey/retromusic/extensions/extensions.kt b/app/src/normal/java/code/name/monkey/retromusic/extensions/extensions.kt
+deleted file mode 100644
+index 323f99a6a..000000000
+--- a/app/src/normal/java/code/name/monkey/retromusic/extensions/extensions.kt
++++ /dev/null
+@@ -1,55 +0,0 @@
+-package code.name.monkey.retromusic.extensions
+-
+-import android.content.Context
+-import android.view.Menu
+-import androidx.fragment.app.FragmentActivity
+-import code.name.monkey.retromusic.R
+-import com.google.android.gms.cast.framework.CastButtonFactory
+-import com.google.android.play.core.splitcompat.SplitCompat
+-import com.google.android.play.core.splitinstall.SplitInstallManagerFactory
+-import com.google.android.play.core.splitinstall.SplitInstallRequest
+-import com.google.android.play.core.splitinstall.SplitInstallSessionState
+-import com.google.android.play.core.splitinstall.SplitInstallStateUpdatedListener
+-import com.google.android.play.core.splitinstall.model.SplitInstallSessionStatus
+-import java.util.*
+-
+-fun Context.setUpMediaRouteButton(menu: Menu) {
+-    CastButtonFactory.setUpMediaRouteButton(this, menu, R.id.action_cast)
+-}
+-
+-fun FragmentActivity.installLanguageAndRecreate(code: String, onInstallComplete: () -> Unit) {
+-    var mySessionId = 0
+-
+-    val manager = SplitInstallManagerFactory.create(this)
+-    val listener = object: SplitInstallStateUpdatedListener{
+-        override fun onStateUpdate(state: SplitInstallSessionState) {
+-            // Restart the activity if the language is installed (sessionId is same and status is installed)
+-            if (state.sessionId() == mySessionId && state.status() == SplitInstallSessionStatus.INSTALLED) {
+-                onInstallComplete()
+-                manager.unregisterListener(this)
+-            }
+-        }
+-    }
+-    manager.registerListener(listener)
+-
+-    if (code != "auto") {
+-        // Try to download language resources
+-        val request =
+-            SplitInstallRequest.newBuilder().addLanguage(Locale.forLanguageTag(code))
+-                .build()
+-        manager.startInstall(request)
+-            // Recreate the activity on download complete
+-            .addOnSuccessListener {
+-                mySessionId = it
+-            }
+-            .addOnFailureListener {
+-                showToast("Language download failed.")
+-            }
+-    } else {
+-        recreate()
+-    }
+-}
+-
+-fun Context.installSplitCompat() {
+-    SplitCompat.install(this)
+-}
+\ No newline at end of file
+diff --git a/app/src/normal/java/code/name/monkey/retromusic/service/CastPlayer.kt b/app/src/normal/java/code/name/monkey/retromusic/service/CastPlayer.kt
+deleted file mode 100644
+index 39aa0c9e5..000000000
+--- a/app/src/normal/java/code/name/monkey/retromusic/service/CastPlayer.kt
++++ /dev/null
+@@ -1,111 +0,0 @@
+-package code.name.monkey.retromusic.service
+-
+-import android.net.Uri
+-import code.name.monkey.retromusic.cast.CastHelper.toMediaInfo
+-import code.name.monkey.retromusic.model.Song
+-import code.name.monkey.retromusic.service.playback.Playback
+-import code.name.monkey.retromusic.util.PreferenceUtil.playbackSpeed
+-import com.google.android.gms.cast.MediaLoadOptions
+-import com.google.android.gms.cast.MediaSeekOptions
+-import com.google.android.gms.cast.MediaStatus
+-import com.google.android.gms.cast.framework.CastSession
+-import com.google.android.gms.cast.framework.media.RemoteMediaClient
+-
+-class CastPlayer(castSession: CastSession) : Playback, RemoteMediaClient.Callback() {
+-
+-    override val isInitialized: Boolean = true
+-
+-    private val remoteMediaClient: RemoteMediaClient? = castSession.remoteMediaClient
+-
+-    init {
+-        remoteMediaClient?.registerCallback(this)
+-        remoteMediaClient?.setPlaybackRate(playbackSpeed.toDouble().coerceIn(0.5, 2.0))
+-    }
+-
+-    private var isActuallyPlaying = false
+-
+-    override val isPlaying: Boolean
+-        get() {
+-            return remoteMediaClient?.isPlaying == true || isActuallyPlaying
+-        }
+-
+-    override val audioSessionId: Int = 0
+-
+-    override var callbacks: Playback.PlaybackCallbacks? = null
+-
+-    override fun setDataSource(
+-        song: Song,
+-        force: Boolean,
+-        completion: (success: Boolean) -> Unit,
+-    ) {
+-        try {
+-            val mediaLoadOptions =
+-                MediaLoadOptions.Builder().setPlayPosition(0).setAutoplay(true).build()
+-            remoteMediaClient?.load(song.toMediaInfo()!!, mediaLoadOptions)
+-            completion(true)
+-        } catch (e: Exception) {
+-            e.printStackTrace()
+-            completion(false)
+-        }
+-    }
+-
+-    override fun setNextDataSource(path: Uri?) {}
+-
+-    override fun start(): Boolean {
+-        isActuallyPlaying = true
+-        remoteMediaClient?.play()
+-        return true
+-    }
+-
+-    override fun stop() {
+-        isActuallyPlaying = false
+-        remoteMediaClient?.stop()
+-    }
+-
+-    override fun release() {
+-        stop()
+-    }
+-
+-    override fun pause(): Boolean {
+-        isActuallyPlaying = false
+-        remoteMediaClient?.pause()
+-        return true
+-    }
+-
+-    override fun duration(): Int {
+-        return remoteMediaClient?.streamDuration?.toInt() ?: 0
+-    }
+-
+-    override fun position(): Int {
+-        return remoteMediaClient?.approximateStreamPosition?.toInt() ?: 0
+-    }
+-
+-    override fun seek(whereto: Int, force: Boolean): Int {
+-        remoteMediaClient?.seek(MediaSeekOptions.Builder().setPosition(whereto.toLong()).build())
+-        return whereto
+-    }
+-
+-    override fun setVolume(vol: Float) = true
+-
+-    override fun setAudioSessionId(sessionId: Int) = true
+-
+-    override fun setCrossFadeDuration(duration: Int) {}
+-
+-    override fun setPlaybackSpeedPitch(speed: Float, pitch: Float) {
+-        remoteMediaClient?.setPlaybackRate(speed.toDouble().coerceIn(0.5, 2.0))
+-    }
+-
+-    override fun onStatusUpdated() {
+-        when (remoteMediaClient?.playerState) {
+-            MediaStatus.PLAYER_STATE_IDLE -> {
+-                val idleReason = remoteMediaClient.idleReason
+-                if (idleReason == MediaStatus.IDLE_REASON_FINISHED) {
+-                    callbacks?.onTrackEnded()
+-                }
+-            }
+-            MediaStatus.PLAYER_STATE_PLAYING, MediaStatus.PLAYER_STATE_PAUSED -> {
+-                callbacks?.onPlayStateChanged()
+-            }
+-        }
+-    }
+-}
+\ No newline at end of file
+diff --git a/app/src/normal/java/code/name/monkey/retromusic/util/AppRater.kt b/app/src/normal/java/code/name/monkey/retromusic/util/AppRater.kt
+deleted file mode 100644
+index 1e3423478..000000000
+--- a/app/src/normal/java/code/name/monkey/retromusic/util/AppRater.kt
++++ /dev/null
+@@ -1,76 +0,0 @@
+-/*
+- * Copyright (c) 2019 Hemanth Savarala.
+- *
+- * Licensed under the GNU General Public License v3
+- *
+- * This is free software: you can redistribute it and/or modify it under
+- * the terms of the GNU General Public License as published by
+- *  the Free Software Foundation either version 3 of the License, or (at your option) any later version.
+- *
+- * This software is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+- * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+- * See the GNU General Public License for more details.
+- */
+-
+-package code.name.monkey.retromusic.util
+-
+-import android.app.Activity
+-import android.content.SharedPreferences
+-import androidx.core.content.edit
+-import com.google.android.play.core.review.ReviewManagerFactory
+-
+-object AppRater {
+-    private const val DO_NOT_SHOW_AGAIN = "do_not_show_again"// Package Name
+-    private const val APP_RATING = "app_rating"// Package Name
+-    private const val LAUNCH_COUNT = "launch_count"// Package Name
+-    private const val DATE_FIRST_LAUNCH = "date_first_launch"// Package Name
+-
+-    private const val DAYS_UNTIL_PROMPT = 3//Min number of days
+-    private const val LAUNCHES_UNTIL_PROMPT = 5//Min number of launches
+-
+-    fun appLaunched(context: Activity) {
+-        val prefs = context.getSharedPreferences(APP_RATING, 0)
+-        if (prefs.getBoolean(DO_NOT_SHOW_AGAIN, false)) {
+-            return
+-        }
+-
+-        prefs.edit {
+-
+-            // Increment launch counter
+-            val launchCount = prefs.getLong(LAUNCH_COUNT, 0) + 1
+-            putLong(LAUNCH_COUNT, launchCount)
+-
+-            // Get date of first launch
+-            var dateFirstLaunch = prefs.getLong(DATE_FIRST_LAUNCH, 0)
+-            if (dateFirstLaunch == 0L) {
+-                dateFirstLaunch = System.currentTimeMillis()
+-                putLong(DATE_FIRST_LAUNCH, dateFirstLaunch)
+-            }
+-
+-            // Wait at least n days before opening
+-            if (launchCount >= LAUNCHES_UNTIL_PROMPT) {
+-                if (System.currentTimeMillis() >= dateFirstLaunch + DAYS_UNTIL_PROMPT * 24 * 60 * 60 * 1000) {
+-                    //showRateDialog(context, editor)
+-                    showPlayStoreReviewDialog(context, this)
+-                }
+-            }
+-        }
+-    }
+-
+-    private fun showPlayStoreReviewDialog(context: Activity, editor: SharedPreferences.Editor) {
+-        val manager = ReviewManagerFactory.create(context)
+-        val flow = manager.requestReviewFlow()
+-        flow.addOnCompleteListener { request ->
+-            if (request.isSuccessful) {
+-                val reviewInfo = request.result
+-                val flowManager = manager.launchReviewFlow(context, reviewInfo)
+-                flowManager.addOnCompleteListener {
+-                    if (it.isSuccessful) {
+-                        editor.putBoolean(DO_NOT_SHOW_AGAIN, true)
+-                        editor.commit()
+-                    }
+-                }
+-            }
+-        }
+-    }
+-}
+\ No newline at end of file
+diff --git a/app/src/normal/res/values/donottranslate.xml b/app/src/normal/res/values/donottranslate.xml
+deleted file mode 100644
+index fbaac7992..000000000
+--- a/app/src/normal/res/values/donottranslate.xml
++++ /dev/null
+@@ -1,4 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<resources>
+-    <string name="download_policy">always</string>
+-</resources>
+\ No newline at end of file
+diff --git a/gradle.properties b/gradle.properties
+index 092692b02..2ef6cbfd6 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -12,4 +12,5 @@ android.nonTransitiveRClass=true
+ kotlin.incremental.useClasspathSnapshot=true
+ # https://docs.gradle.org/7.5/userguide/configuration_cache.html
+ org.gradle.unsafe.configuration-cache=true
+-android.nonFinalResIds=false
+\ No newline at end of file
++android.nonFinalResIds=false
++ksp.useKSP2=false
+\ No newline at end of file
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+index 188f02dad..e83aeb3b5 100644
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -8,7 +8,6 @@ afollestad_dialog_version = "3.3.0"
+ coreSplashscreen = "1.0.1"
+ customactivityoncrash = "2.4.0"
+ fadingedgelayout = "1.0.0"
+-google_featureDelivery_version = "2.1.0"
+ gradle = "8.13.0"
+ dhaval2404_imagepicker_version = "2.1"
+ chrisbanes_insetter_version = "0.6.1"
+@@ -18,22 +17,17 @@ koinAndroid = "3.5.6"
+ kotlinGradlePlugin = "2.1.21"
+ 
+ kotlinxCoroutinesAndroid = "1.10.2"
+-google_play_billing_version = "7.0.0"
+ fast_scroll_libraryVersion = "1.2.0"
+ lifecycle_version = "2.9.1"
+ okhttp3_loggingInterceptor_version = "5.0.0-alpha.16"
+ afollestad_materialCab_version = "2.0.1"
+ materialIntro = "2.0.0"
+-mediarouter = "1.8.0"
+-nanohttpd = "2.3.1"
+ navigation_version = "2.9.0"
+ mdc_version = "1.12.0"
+ glide_version = "4.15.1"
+ orgEclipseEgitGithubCore = "2.1.5"
+-playServicesCastFramework = "22.1.0"
+ preference_version = "1.2.1"
+ appcompat_version = "1.7.1"
+-google_play_review_version = "2.0.2"
+ room_version = "2.7.1"
+ core_version = "1.16.0"
+ 
+@@ -41,6 +35,7 @@ core_version = "1.16.0"
+ devTools_ksp_version = "2.1.21-2.0.1"
+ ben_manes_versoin = "0.46.0"
+ slidableactivity = "2.1.0"
++junit = "4.13.2"
+ 
+ 
+ [libraries]
+@@ -60,13 +55,6 @@ androidx-room-ktx = { module = "androidx.room:room-ktx", version.ref = "room_ver
+ androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room_version" }
+ androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room_version" }
+ 
+-#google_play
+-google-feature-delivery = { module = "com.google.android.play:feature-delivery", version.ref = "google_featureDelivery_version" }
+-google-play-services-cast-framework = { module = "com.google.android.gms:play-services-cast-framework", version.ref = "playServicesCastFramework" }
+-google-play-review = { module = "com.google.android.play:review", version.ref = "google_play_review_version" }
+-google-play-billing = { module = "com.android.billingclient:billing", version.ref = "google_play_billing_version" }
+-
+-
+ #glide
+ glide = { module = "com.github.bumptech.glide:glide", version.ref = "glide_version" }
+ glide-ksp = { module = "com.github.bumptech.glide:ksp", version.ref = "glide_version" }
+@@ -106,8 +94,6 @@ dhaval2404-imagepicker = { module = "com.github.dhaval2404:imagepicker", version
+ fastscroll-library = { module = "me.zhanghai.android.fastscroll:library", version.ref = "fast_scroll_libraryVersion" }
+ customactivityoncrash = { module = "cat.ereza:customactivityoncrash", version.ref = "customactivityoncrash" }
+ tankery-circularSeekBar = { module = "me.tankery.lib:circularSeekBar", version.ref = "tankery_circularSeekBar_version" }
+-androidx-mediarouter = { group = "androidx.mediarouter", name = "mediarouter", version.ref = "mediarouter" }
+-nanohttpd = { group = "org.nanohttpd", name = "nanohttpd", version.ref = "nanohttpd" }
+ 
+ 
+ #androidx
+@@ -120,6 +106,8 @@ androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref =
+ androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "coreSplashscreen" }
+ androidx-palette-ktx = { group = "androidx.palette", name = "palette-ktx", version = "1.0.0" }
+ androidx-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version = "1.6.1" }
++androidx-media = { group = "androidx.media", name = "media", version = "1.7.0" }
++junit = { module = "junit:junit", version.ref = "junit" }
+ 
+ 
+ 
+diff --git a/version.properties b/version.properties
+new file mode 100644
+index 000000000..b1d76b30a
+--- /dev/null
++++ b/version.properties
+@@ -0,0 +1,4 @@
++retrodromeMajor=1
++retrodromeMinor=0
++retrodromePatch=1
++upstreamRetroVersion=7.0.3
+-- 
+2.45.2.windows.1
+

@@ -1,0 +1,3732 @@
+From 113b9893111d746b9b368c3a58ac968d22e44a80 Mon Sep 17 00:00:00 2001
+From: Zephyr <Zephyr73@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 04:30:41 -0500
+Subject: [PATCH 3/4] feat(lyrics): add deduplicated multi-source lyrics and
+ Kuromoji/WanaKana Romaji
+
+---
+ app/build.gradle.kts                          |   3 +
+ app/proguard-rules.pro                        |   9 +-
+ .../java/code/name/monkey/retromusic/App.kt   |   8 +
+ .../code/name/monkey/retromusic/Constants.kt  |   4 +
+ .../code/name/monkey/retromusic/MainModule.kt |  44 +-
+ .../retromusic/db/lyrics/CachedLyricsDao.kt   |  30 +
+ .../db/lyrics/CachedLyricsEntity.kt           |  17 +
+ .../db/lyrics/LyricsCacheDatabase.kt          |  54 ++
+ .../fragments/lyrics/LyricsFragment.kt        | 419 +++++++--
+ .../fragments/lyrics/LyricsViewModel.kt       | 331 +++++++
+ .../fragments/player/CoverLyricsFragment.kt   |  81 +-
+ .../player/PlayerAlbumCoverFragment.kt        | 136 ++-
+ .../monkey/retromusic/lyrics/LrcParser.kt     |  78 ++
+ .../monkey/retromusic/lyrics/LyricsResult.kt  |  70 ++
+ .../monkey/retromusic/lyrics/LyricsScorer.kt  | 160 ++++
+ .../monkey/retromusic/lyrics/LyricsUtils.kt   | 149 ++++
+ .../retromusic/lyrics/RomajiConverter.kt      | 195 +++++
+ .../monkey/retromusic/network/LrclibModels.kt |  14 +
+ .../retromusic/network/LrclibService.kt       |  21 +
+ .../retromusic/network/NeteaseService.kt      |  71 ++
+ .../retromusic/network/RetrofitClient.kt      |  42 +
+ .../retromusic/repository/LyricsRepository.kt | 827 ++++++++++++++++++
+ .../monkey/retromusic/util/PreferenceUtil.kt  |  44 +-
+ app/src/main/res/drawable/ic_timer.xml        |  10 +
+ .../main/res/layout/dialog_lyrics_offset.xml  | 118 +++
+ .../layout/fragment_player_album_cover.xml    |  18 +
+ app/src/main/res/menu/menu_lyrics.xml         |  21 +-
+ app/src/main/res/values/strings.xml           |  44 +-
+ .../main/res/xml/pref_now_playing_screen.xml  |  28 +
+ .../retromusic/lyrics/LyricsScorerTest.kt     |  69 ++
+ .../retromusic/lyrics/RomajiConverterTest.kt  |  47 +
+ gradle/libs.versions.toml                     |   4 +
+ 32 files changed, 3051 insertions(+), 115 deletions(-)
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/db/lyrics/CachedLyricsDao.kt
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/db/lyrics/CachedLyricsEntity.kt
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/db/lyrics/LyricsCacheDatabase.kt
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/fragments/lyrics/LyricsViewModel.kt
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/lyrics/LrcParser.kt
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/lyrics/LyricsResult.kt
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/lyrics/LyricsScorer.kt
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/lyrics/LyricsUtils.kt
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/lyrics/RomajiConverter.kt
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/network/LrclibModels.kt
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/network/LrclibService.kt
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/network/NeteaseService.kt
+ create mode 100644 app/src/main/java/code/name/monkey/retromusic/repository/LyricsRepository.kt
+ create mode 100644 app/src/main/res/drawable/ic_timer.xml
+ create mode 100644 app/src/main/res/layout/dialog_lyrics_offset.xml
+ create mode 100644 app/src/test/java/code/name/monkey/retromusic/lyrics/LyricsScorerTest.kt
+ create mode 100644 app/src/test/java/code/name/monkey/retromusic/lyrics/RomajiConverterTest.kt
+
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index e3f2b1bae..11a4a466d 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -174,6 +174,9 @@ dependencies {
+     implementation(libs.tankery.circularSeekBar)
+ 
+     implementation(libs.androidx.exoplayer)
++    implementation(libs.kuromoji.ipadic)
++    implementation(libs.wanakana.core)
++
+     testImplementation(libs.junit)
+ }
+ 
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index f8c2f0ad1..301bc68ed 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -76,4 +76,11 @@
+ # TypeToken https://stackoverflow.com/questions/70969756/caused-by-java-lang-runtimeexception-missing-type-parameter
+ -keep class com.google.gson.reflect.TypeToken
+ -keep class * extends com.google.gson.reflect.TypeToken
+--keep public class * implements java.lang.reflect.Type
+\ No newline at end of file
++-keep public class * implements java.lang.reflect.Type
++
++# Kuromoji
++-keep class com.atilika.kuromoji.** { *; }
++-dontwarn com.atilika.kuromoji.**
++
++# Network DTOs parsed via Gson in release builds
++-keep class code.name.monkey.retromusic.network.** { *; }
+\ No newline at end of file
+diff --git a/app/src/main/java/code/name/monkey/retromusic/App.kt b/app/src/main/java/code/name/monkey/retromusic/App.kt
+index 34014142b..a6e29d09e 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/App.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/App.kt
+@@ -23,6 +23,9 @@ import code.name.monkey.retromusic.activities.ErrorActivity
+ import code.name.monkey.retromusic.activities.MainActivity
+ import code.name.monkey.retromusic.appshortcuts.DynamicShortcutManager
+ import code.name.monkey.retromusic.helper.WallpaperAccentManager
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
+ import org.koin.android.ext.koin.androidContext
+ import org.koin.core.context.startKoin
+ 
+@@ -58,6 +61,11 @@ class App : Application() {
+         // Set Default values for now playing preferences
+         // This will reduce startup time for now playing settings fragment as Preference listener of AbsSlidingMusicPanelActivity won't be called
+         PreferenceManager.setDefaultValues(this, R.xml.pref_now_playing_screen, false)
++
++        // Pre-warm Kuromoji IPADIC tokenizer on IO thread for instantaneous lyrics transliteration
++        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
++            code.name.monkey.retromusic.lyrics.RomajiConverter.prewarm()
++        }
+     }
+ 
+     override fun onTerminate() {
+diff --git a/app/src/main/java/code/name/monkey/retromusic/Constants.kt b/app/src/main/java/code/name/monkey/retromusic/Constants.kt
+index 42d23572f..2f9cfe4ca 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/Constants.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/Constants.kt
+@@ -156,3 +156,7 @@ const val MANAGE_AUDIO_FOCUS = "manage_audio_focus"
+ const val SWIPE_DOWN_DISMISS = "swipe_to_dismiss"
+ const val ENABLE_SEARCH_PLAYLIST= "enable_search_playlist"
+ const val SCROLL_TO_PLAYING_SONG = "scroll_to_playing_song"
++const val LYRICS_ENABLE_LRCLIB = "lyrics_enable_lrclib"
++const val LYRICS_ENABLE_NETEASE = "lyrics_enable_netease"
++const val LYRICS_ENABLE_NAVIDROME = "lyrics_enable_navidrome"
++const val PREFER_ROMAJI_LYRICS = "prefer_romaji_lyrics"
+diff --git a/app/src/main/java/code/name/monkey/retromusic/MainModule.kt b/app/src/main/java/code/name/monkey/retromusic/MainModule.kt
+index 30e351683..b437d99cd 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/MainModule.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/MainModule.kt
+@@ -14,6 +14,8 @@ import code.name.monkey.retromusic.model.Genre
+ import code.name.monkey.retromusic.network.provideDefaultCache
+ import code.name.monkey.retromusic.network.provideLastFmRest
+ import code.name.monkey.retromusic.network.provideLastFmRetrofit
++import code.name.monkey.retromusic.network.provideLrclib
++import code.name.monkey.retromusic.network.provideNetease
+ import code.name.monkey.retromusic.network.provideOkHttp
+ import code.name.monkey.retromusic.repository.*
+ import org.koin.android.ext.koin.androidContext
+@@ -211,4 +213,44 @@ private val viewModules = module {
+     }
+ }
+ 
+-val appModules = listOf(mainModule, dataModule, autoModule, viewModules, networkModule, roomModule, catalogModule)
+\ No newline at end of file
++private val lyricsModule = module {
++    single {
++        provideLrclib(get())
++    }
++
++    single {
++        provideNetease(get())
++    }
++
++    single {
++        Room.databaseBuilder(
++            androidContext(),
++            code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase::class.java,
++            "lyrics_cache.db"
++        )
++            .addMigrations(
++                code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase.MIGRATION_1_2,
++                code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase.MIGRATION_2_3,
++                code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase.MIGRATION_3_4,
++                code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase.MIGRATION_4_5,
++                code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase.MIGRATION_5_6,
++                code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase.MIGRATION_6_7
++            )
++            .fallbackToDestructiveMigration(true)
++            .build()
++    }
++
++    factory {
++        get<code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase>().cachedLyricsDao()
++    }
++
++    single {
++        code.name.monkey.retromusic.repository.LyricsRepository(get(), get(), get())
++    }
++
++    viewModel {
++        code.name.monkey.retromusic.fragments.lyrics.LyricsViewModel(get())
++    }
++}
++
++val appModules = listOf(mainModule, dataModule, autoModule, viewModules, networkModule, roomModule, catalogModule, lyricsModule)
+\ No newline at end of file
+diff --git a/app/src/main/java/code/name/monkey/retromusic/db/lyrics/CachedLyricsDao.kt b/app/src/main/java/code/name/monkey/retromusic/db/lyrics/CachedLyricsDao.kt
+new file mode 100644
+index 000000000..edfebdf58
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/db/lyrics/CachedLyricsDao.kt
+@@ -0,0 +1,30 @@
++package code.name.monkey.retromusic.db.lyrics
++
++import androidx.room.Dao
++import androidx.room.Insert
++import androidx.room.OnConflictStrategy
++import androidx.room.Query
++
++@Dao
++interface CachedLyricsDao {
++    @Query("SELECT * FROM cached_lyrics WHERE songKey = :songKey LIMIT 1")
++    suspend fun get(songKey: String): CachedLyricsEntity?
++
++    @Insert(onConflict = OnConflictStrategy.REPLACE)
++    suspend fun upsert(entity: CachedLyricsEntity)
++
++    @Query("UPDATE cached_lyrics SET offsetMs = :offsetMs WHERE songKey = :songKey")
++    suspend fun updateOffset(songKey: String, offsetMs: Long)
++
++    @Query("DELETE FROM cached_lyrics WHERE songKey = :songKey")
++    suspend fun delete(songKey: String)
++
++    @Query("DELETE FROM cached_lyrics WHERE isManualSelection = 0 AND fetchedAt < :before")
++    suspend fun evictNonManualOlderThan(before: Long)
++
++    @Query("DELETE FROM cached_lyrics WHERE fetchedAt < :before")
++    suspend fun evictOlderThan(before: Long)
++
++    @Query("DELETE FROM cached_lyrics")
++    suspend fun clear()
++}
+diff --git a/app/src/main/java/code/name/monkey/retromusic/db/lyrics/CachedLyricsEntity.kt b/app/src/main/java/code/name/monkey/retromusic/db/lyrics/CachedLyricsEntity.kt
+new file mode 100644
+index 000000000..dfb2d8629
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/db/lyrics/CachedLyricsEntity.kt
+@@ -0,0 +1,17 @@
++package code.name.monkey.retromusic.db.lyrics
++
++import androidx.room.Entity
++import androidx.room.PrimaryKey
++
++@Entity(tableName = "cached_lyrics")
++data class CachedLyricsEntity(
++    @PrimaryKey val songKey: String,
++    val syncedLyrics: String? = null,
++    val plainLyrics: String? = null,
++    val romajiLyrics: String? = null,
++    val translationLyrics: String? = null,
++    val source: String,
++    val fetchedAt: Long,
++    val offsetMs: Long = 0L,
++    val isManualSelection: Boolean = false
++)
+diff --git a/app/src/main/java/code/name/monkey/retromusic/db/lyrics/LyricsCacheDatabase.kt b/app/src/main/java/code/name/monkey/retromusic/db/lyrics/LyricsCacheDatabase.kt
+new file mode 100644
+index 000000000..ecb68e6f8
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/db/lyrics/LyricsCacheDatabase.kt
+@@ -0,0 +1,54 @@
++package code.name.monkey.retromusic.db.lyrics
++
++import androidx.room.Database
++import androidx.room.RoomDatabase
++
++import androidx.room.migration.Migration
++import androidx.sqlite.db.SupportSQLiteDatabase
++
++@Database(entities = [CachedLyricsEntity::class], version = 7, exportSchema = false)
++abstract class LyricsCacheDatabase : RoomDatabase() {
++    abstract fun cachedLyricsDao(): CachedLyricsDao
++
++    companion object {
++        val MIGRATION_1_2 = object : Migration(1, 2) {
++            override fun migrate(db: SupportSQLiteDatabase) {
++                db.execSQL("ALTER TABLE cached_lyrics ADD COLUMN romajiLyrics TEXT DEFAULT NULL")
++            }
++        }
++
++        val MIGRATION_2_3 = object : Migration(2, 3) {
++            override fun migrate(db: SupportSQLiteDatabase) {
++                db.execSQL("ALTER TABLE cached_lyrics ADD COLUMN translationLyrics TEXT DEFAULT NULL")
++            }
++        }
++
++        val MIGRATION_3_4 = object : Migration(3, 4) {
++            override fun migrate(db: SupportSQLiteDatabase) {
++                db.execSQL("DELETE FROM cached_lyrics WHERE romajiLyrics IS NOT NULL")
++            }
++        }
++
++        val MIGRATION_4_5 = object : Migration(4, 5) {
++            override fun migrate(db: SupportSQLiteDatabase) {
++                db.execSQL("DELETE FROM cached_lyrics WHERE source != 'manual'")
++            }
++        }
++
++        val MIGRATION_5_6 = object : Migration(5, 6) {
++            override fun migrate(db: SupportSQLiteDatabase) {
++                db.execSQL("UPDATE cached_lyrics SET romajiLyrics = NULL")
++            }
++        }
++
++        val MIGRATION_6_7 = object : Migration(6, 7) {
++            override fun migrate(db: SupportSQLiteDatabase) {
++                db.execSQL("ALTER TABLE cached_lyrics ADD COLUMN offsetMs INTEGER NOT NULL DEFAULT 0")
++                db.execSQL("ALTER TABLE cached_lyrics ADD COLUMN isManualSelection INTEGER NOT NULL DEFAULT 0")
++                db.execSQL("UPDATE cached_lyrics SET isManualSelection = 1 WHERE source LIKE 'manual%'")
++                db.execSQL("UPDATE cached_lyrics SET romajiLyrics = NULL")
++                db.execSQL("DELETE FROM cached_lyrics WHERE isManualSelection = 0")
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/code/name/monkey/retromusic/fragments/lyrics/LyricsFragment.kt b/app/src/main/java/code/name/monkey/retromusic/fragments/lyrics/LyricsFragment.kt
+index 2d91b1aeb..cefc8cfb1 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/fragments/lyrics/LyricsFragment.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/fragments/lyrics/LyricsFragment.kt
+@@ -19,8 +19,11 @@ import android.app.Activity
+ import android.net.Uri
+ import android.os.Bundle
+ import android.provider.MediaStore
++import android.text.Editable
+ import android.text.InputType
++import android.text.TextWatcher
+ import android.view.*
++import android.widget.Toast
+ import androidx.activity.result.ActivityResultLauncher
+ import androidx.activity.result.IntentSenderRequest
+ import androidx.activity.result.contract.ActivityResultContracts
+@@ -33,21 +36,29 @@ import code.name.monkey.appthemehelper.util.ToolbarContentTintHelper
+ import code.name.monkey.appthemehelper.util.VersionUtils
+ import code.name.monkey.retromusic.R
+ import code.name.monkey.retromusic.activities.tageditor.TagWriter
++import code.name.monkey.retromusic.databinding.DialogLyricsOffsetBinding
+ import code.name.monkey.retromusic.databinding.FragmentLyricsBinding
+ import code.name.monkey.retromusic.extensions.accentColor
+ import code.name.monkey.retromusic.extensions.materialDialog
+-import code.name.monkey.retromusic.extensions.openUrl
+ import code.name.monkey.retromusic.extensions.uri
+ import code.name.monkey.retromusic.fragments.base.AbsMainActivityFragment
+ import code.name.monkey.retromusic.helper.MusicPlayerRemote
+ import code.name.monkey.retromusic.helper.MusicProgressViewUpdateHelper
+ import code.name.monkey.retromusic.lyrics.LrcView
++import code.name.monkey.retromusic.lyrics.LyricsCandidate
++import code.name.monkey.retromusic.lyrics.LyricsResult
++import code.name.monkey.retromusic.lyrics.LyricsScorer
++import code.name.monkey.retromusic.lyrics.LyricsSource
++import code.name.monkey.retromusic.network.subsonic.SubsonicMapper
++import org.koin.androidx.viewmodel.ext.android.activityViewModel
+ import code.name.monkey.retromusic.model.AudioTagInfo
+ import code.name.monkey.retromusic.model.Song
+ import code.name.monkey.retromusic.util.FileUtils
+ import code.name.monkey.retromusic.util.LyricUtil
+ import code.name.monkey.retromusic.util.UriUtil
++import com.afollestad.materialdialogs.customview.customView
+ import com.afollestad.materialdialogs.input.input
++import com.afollestad.materialdialogs.list.listItems
+ import kotlinx.coroutines.launch
+ import org.jaudiotagger.audio.AudioFileIO
+ import org.jaudiotagger.tag.FieldKey
+@@ -62,6 +73,7 @@ class LyricsFragment : AbsMainActivityFragment(R.layout.fragment_lyrics),
+     private var _binding: FragmentLyricsBinding? = null
+     private val binding get() = _binding!!
+     private lateinit var song: Song
++    private val lyricsViewModel: LyricsViewModel by activityViewModel()
+ 
+     private lateinit var normalLyricsLauncher: ActivityResultLauncher<IntentSenderRequest>
+     private lateinit var editSyncedLyricsLauncher: ActivityResultLauncher<IntentSenderRequest>
+@@ -72,15 +84,6 @@ class LyricsFragment : AbsMainActivityFragment(R.layout.fragment_lyrics),
+ 
+     private var lyricsType: LyricsType = LyricsType.NORMAL_LYRICS
+ 
+-    private val googleSearchLrcUrl: String
+-        get() {
+-            var baseUrl = "http://www.google.com/search?"
+-            var query = song.title + "+" + song.artistName
+-            query = "q=" + query.replace(" ", "+") + " lyrics"
+-            baseUrl += query
+-            return baseUrl
+-        }
+-
+     private lateinit var updateHelper: MusicProgressViewUpdateHelper
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+@@ -112,6 +115,7 @@ class LyricsFragment : AbsMainActivityFragment(R.layout.fragment_lyrics),
+         updateHelper = MusicProgressViewUpdateHelper(this, 500, 1000)
+         updateTitleSong()
+         setupLyricsView()
++        setupObservers()
+         loadLyrics()
+ 
+         setupWakelock()
+@@ -133,7 +137,8 @@ class LyricsFragment : AbsMainActivityFragment(R.layout.fragment_lyrics),
+     }
+ 
+     override fun onUpdateProgressViews(progress: Int, total: Int) {
+-        binding.lyricsView.updateTime(progress.toLong())
++        val offset = if (::song.isInitialized) lyricsViewModel.getLyricsOffset(song) else 0L
++        binding.lyricsView.updateTime((progress.toLong() - offset).coerceAtLeast(0L))
+     }
+ 
+     private fun setupViews() {
+@@ -164,6 +169,10 @@ class LyricsFragment : AbsMainActivityFragment(R.layout.fragment_lyrics),
+ 
+     private fun updateTitleSong() {
+         song = MusicPlayerRemote.currentSong
++        if (::song.isInitialized && _binding != null) {
++            binding.toolbar.title = song.title
++            binding.toolbar.subtitle = song.artistName
++        }
+     }
+ 
+     private fun setupToolbar() {
+@@ -186,17 +195,291 @@ class LyricsFragment : AbsMainActivityFragment(R.layout.fragment_lyrics),
+             menu,
+             ATHToolbarActivity.getToolbarBackgroundColor(binding.toolbar)
+         )
++        renderLyrics()
+     }
+ 
+     override fun onMenuItemSelected(item: MenuItem): Boolean {
+-        if (item.itemId == R.id.action_search) {
+-            openUrl(googleSearchLrcUrl)
++        when (item.itemId) {
++            R.id.action_toggle_synced -> {
++                val current = lyricsViewModel.lyrics.value
++                if (current is LyricsResult.Plain) {
++                    Toast.makeText(requireContext(), R.string.no_synced_lyrics, Toast.LENGTH_SHORT).show()
++                } else if (current is LyricsResult.Synced) {
++                    val willBePlain = lyricsViewModel.isPlainMode.value != true
++                    lyricsViewModel.togglePlainMode()
++                    val toastRes = if (willBePlain) R.string.mode_plain_toast else R.string.mode_synced_toast
++                    Toast.makeText(requireContext(), toastRes, Toast.LENGTH_SHORT).show()
++                } else {
++                    Toast.makeText(requireContext(), R.string.dialog_no_results, Toast.LENGTH_SHORT).show()
++                }
++                return true
++            }
++            R.id.action_adjust_offset -> {
++                val current = lyricsViewModel.lyrics.value
++                if (current !is LyricsResult.Synced) {
++                    Toast.makeText(requireContext(), R.string.offset_synced_only, Toast.LENGTH_SHORT).show()
++                    return true
++                }
++                showOffsetDialog()
++                return true
++            }
++            R.id.action_toggle_romaji -> {
++                val current = lyricsViewModel.lyrics.value
++                if (current is LyricsResult.None) {
++                    Toast.makeText(requireContext(), R.string.dialog_no_results, Toast.LENGTH_SHORT).show()
++                    return true
++                }
++                lyricsViewModel.cycleDisplayMode()
++                val mode = lyricsViewModel.displayMode.value
++                val toastRes = when (mode) {
++                    DisplayMode.ROMAJI -> R.string.romaji_mode_enabled
++                    DisplayMode.TRANSLATION -> R.string.translation_mode_enabled
++                    DisplayMode.NATIVE -> R.string.native_mode_enabled
++                    else -> R.string.native_mode_enabled
++                }
++                Toast.makeText(requireContext(), toastRes, Toast.LENGTH_SHORT).show()
++                return true
++            }
++            R.id.action_search_online -> {
++                showManualSearchDialog()
++                return true
++            }
+         }
+         return false
+     }
+ 
++    private fun showOffsetDialog() {
++        if (!::song.isInitialized) return
++        val initialOffset = lyricsViewModel.getLyricsOffset(song)
++        var currentOffset = initialOffset
++        var isUpdatingProgrammatically = false
++
++        fun previewOffset(offset: Long) {
++            val progress = MusicPlayerRemote.songProgressMillis.toLong()
++            binding.lyricsView.updateTime((progress - offset).coerceAtLeast(0L))
++        }
++
++        val dialogBinding = DialogLyricsOffsetBinding.inflate(layoutInflater)
++
++        dialogBinding.offsetEditText.setText(initialOffset.toString())
++        dialogBinding.offsetSlider.value = initialOffset.toFloat().coerceIn(-5000f, 5000f)
++
++        dialogBinding.offsetSlider.addOnChangeListener { _, value, fromUser ->
++            if (fromUser) {
++                isUpdatingProgrammatically = true
++                currentOffset = value.toLong()
++                dialogBinding.offsetEditText.setText(currentOffset.toString())
++                lyricsViewModel.setLyricsOffset(song, currentOffset)
++                previewOffset(currentOffset)
++                isUpdatingProgrammatically = false
++            }
++        }
++
++        dialogBinding.offsetEditText.addTextChangedListener(object : TextWatcher {
++            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
++            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
++            override fun afterTextChanged(s: Editable?) {
++                if (isUpdatingProgrammatically) return
++                val parsed = s?.toString()?.toLongOrNull()
++                if (parsed != null) {
++                    currentOffset = parsed
++                    lyricsViewModel.setLyricsOffset(song, currentOffset)
++                    isUpdatingProgrammatically = true
++                    dialogBinding.offsetSlider.value = parsed.toFloat().coerceIn(-5000f, 5000f)
++                    previewOffset(currentOffset)
++                    isUpdatingProgrammatically = false
++                }
++            }
++        })
++
++        fun updateOffset(delta: Long) {
++            currentOffset += delta
++            isUpdatingProgrammatically = true
++            dialogBinding.offsetEditText.setText(currentOffset.toString())
++            dialogBinding.offsetSlider.value = currentOffset.toFloat().coerceIn(-5000f, 5000f)
++            lyricsViewModel.setLyricsOffset(song, currentOffset)
++            previewOffset(currentOffset)
++            isUpdatingProgrammatically = false
++        }
++
++        dialogBinding.btnMinus500.setOnClickListener { updateOffset(-500) }
++        dialogBinding.btnMinus100.setOnClickListener { updateOffset(-100) }
++        dialogBinding.btnPlus100.setOnClickListener { updateOffset(100) }
++        dialogBinding.btnPlus500.setOnClickListener { updateOffset(500) }
++        dialogBinding.btnReset.setOnClickListener {
++            currentOffset = 0L
++            isUpdatingProgrammatically = true
++            dialogBinding.offsetEditText.setText("0")
++            dialogBinding.offsetSlider.value = 0f
++            lyricsViewModel.setLyricsOffset(song, 0)
++            previewOffset(0)
++            isUpdatingProgrammatically = false
++        }
++
++        var isSaved = false
++        val dialog = materialDialog().show {
++            title(res = R.string.dialog_offset_title)
++            customView(view = dialogBinding.root)
++            positiveButton(res = R.string.save) {
++                isSaved = true
++                lyricsViewModel.setLyricsOffset(song, currentOffset)
++                previewOffset(currentOffset)
++            }
++            negativeButton(res = android.R.string.cancel) {
++                lyricsViewModel.setLyricsOffset(song, initialOffset)
++                previewOffset(initialOffset)
++            }
++        }
++        dialog.setOnDismissListener {
++            if (!isSaved) {
++                lyricsViewModel.setLyricsOffset(song, initialOffset)
++                previewOffset(initialOffset)
++            }
++        }
++    }
++
++    private fun showManualSearchDialog() {
++        if (!::song.isInitialized) return
++        viewLifecycleOwner.lifecycleScope.launch {
++            val hasManual = lyricsViewModel.hasManualLyrics(song)
++            val options = mutableListOf(
++                getString(R.string.action_search_all_libraries),
++                getString(R.string.action_search_lrclib),
++                getString(R.string.action_search_netease),
++                getString(R.string.action_paste_lyrics_or_url)
++            )
++            if (hasManual) {
++                options.add(getString(R.string.action_reset_auto_lyrics))
++            }
++            if (!isAdded) return@launch
++            materialDialog().show {
++                title(res = R.string.action_search_online_lyrics)
++                listItems(items = options) { _, index, _ ->
++                    when (index) {
++                        0 -> showLibrarySearchDialog(null, R.string.dialog_search_lyrics_title)
++                        1 -> showLibrarySearchDialog(LyricsSource.LRCLIB, R.string.action_search_lrclib)
++                        2 -> showLibrarySearchDialog(LyricsSource.NETEASE, R.string.action_search_netease)
++                        3 -> showPasteUrlOrLyricsDialog()
++                        4 -> {
++                            lyricsViewModel.clearManualLyrics(song)
++                            Toast.makeText(requireContext(), R.string.lyrics_reset_success, Toast.LENGTH_SHORT).show()
++                        }
++                    }
++                }
++                negativeButton(res = android.R.string.cancel)
++            }
++        }
++    }
++
++    private fun showLibrarySearchDialog(libraryFilter: LyricsSource?, titleRes: Int) {
++        if (!::song.isInitialized) return
++        val cleanTitle = lyricsViewModel.cleanTitle(song.title)
++        val cleanArtist = lyricsViewModel.cleanArtist(song.artistName)
++        val prefill = if (cleanArtist.isNotBlank()) "$cleanTitle $cleanArtist" else cleanTitle
++
++        materialDialog().show {
++            title(res = titleRes)
++            input(
++                hintRes = R.string.lyrics_search_query_hint,
++                prefill = prefill
++            ) { _, input ->
++                val query = input.toString().trim()
++                if (query.isNotEmpty() || libraryFilter == LyricsSource.NAVIDROME) {
++                    performLibrarySearch(query, libraryFilter, titleRes)
++                }
++            }
++            positiveButton(res = R.string.action_search)
++            negativeButton(res = android.R.string.cancel)
++        }
++    }
++
++    private fun performLibrarySearch(query: String, libraryFilter: LyricsSource?, titleRes: Int) {
++        val loadingDialog = materialDialog().show {
++            title(res = titleRes)
++            message(res = R.string.dialog_searching_lyrics)
++            cancelable(false)
++        }
++        viewLifecycleOwner.lifecycleScope.launch {
++            val candidates = try {
++                lyricsViewModel.searchCandidates(query, song, libraryFilter)
++            } finally {
++                loadingDialog.dismiss()
++            }
++            if (!isAdded) return@launch
++            if (candidates.isEmpty()) {
++                Toast.makeText(requireContext(), R.string.dialog_no_results, Toast.LENGTH_SHORT).show()
++                return@launch
++            }
++            showCandidateSelectionDialog(candidates, titleRes)
++        }
++    }
++
++    private fun showCandidateSelectionDialog(candidates: List<LyricsCandidate>, titleRes: Int) {
++        val displayItems = candidates.map { candidate ->
++            val libraryLabel = when (candidate.library) {
++                LyricsSource.LRCLIB -> "[LRCLIB]"
++                LyricsSource.NETEASE -> "[NetEase]"
++                LyricsSource.NAVIDROME -> "[Navidrome]"
++                else -> "[${candidate.library.name}]"
++            }
++            val typeLabel = if (candidate.hasSynced) "[Synced]" else "[Plain]"
++            val romajiTag = if (
++                LyricsScorer.isLikelyRomaji(candidate.title, song) ||
++                LyricsScorer.isLikelyRomaji(candidate.syncedLyrics ?: candidate.plainLyrics, song)
++            ) " [Romaji]" else ""
++            val durationStr = if (candidate.durationSec > 0) {
++                val m = candidate.durationSec / 60
++                val s = candidate.durationSec % 60
++                String.format(Locale.ROOT, " [%02d:%02d]", m, s)
++            } else ""
++            val albumStr = candidate.album?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
++            "$libraryLabel ${candidate.title} - ${candidate.artist}$durationStr $typeLabel$romajiTag$albumStr"
++        }
++
++        materialDialog().show {
++            title(res = titleRes)
++            listItems(items = displayItems) { dialog, index, _ ->
++                lyricsViewModel.selectCandidate(song, candidates[index])
++                Toast.makeText(requireContext(), R.string.lyrics_updated, Toast.LENGTH_SHORT).show()
++                dialog.dismiss()
++            }
++            negativeButton(res = android.R.string.cancel)
++        }
++    }
++
++    private fun showPasteUrlOrLyricsDialog() {
++        if (!::song.isInitialized) return
++        materialDialog().show {
++            title(res = R.string.dialog_paste_url_title)
++            input(
++                hintRes = R.string.dialog_paste_url_hint,
++                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
++            ) { _, input ->
++                val text = input.toString().trim()
++                if (text.isNotEmpty()) {
++                    viewLifecycleOwner.lifecycleScope.launch {
++                        val success = lyricsViewModel.loadFromUrlOrText(song, text)
++                        if (isAdded) {
++                            if (success) {
++                                Toast.makeText(requireContext(), R.string.lyrics_updated, Toast.LENGTH_SHORT).show()
++                            } else {
++                                Toast.makeText(requireContext(), R.string.dialog_no_results, Toast.LENGTH_SHORT).show()
++                            }
++                        }
++                    }
++                }
++            }
++            positiveButton(res = R.string.save)
++            negativeButton(res = android.R.string.cancel)
++        }
++    }
++
+     @SuppressLint("CheckResult")
+     private fun editNormalLyrics(lyrics: String? = null) {
++        if (!SubsonicMapper.hasLocalFile(song)) {
++            showPasteUrlOrLyricsDialog()
++            return
++        }
+         val file = File(song.data)
+         val content = lyrics ?: try {
+             AudioFileIO.read(file).tagOrCreateDefault.getFirst(FieldKey.LYRICS)
+@@ -242,7 +525,7 @@ class LyricsFragment : AbsMainActivityFragment(R.layout.fragment_lyrics),
+                 }
+             }
+             positiveButton(res = R.string.save) {
+-                loadNormalLyrics()
++                lyricsViewModel.reload(song)
+             }
+             negativeButton(res = android.R.string.cancel)
+         }
+@@ -251,6 +534,10 @@ class LyricsFragment : AbsMainActivityFragment(R.layout.fragment_lyrics),
+ 
+     @SuppressLint("CheckResult")
+     private fun editSyncedLyrics(lyrics: String? = null) {
++        if (!SubsonicMapper.hasLocalFile(song)) {
++            showPasteUrlOrLyricsDialog()
++            return
++        }
+         val content = lyrics ?: LyricUtil.getStringFromLrc(LyricUtil.getSyncedLyricsFile(song))
+ 
+         val song = song
+@@ -298,54 +585,84 @@ class LyricsFragment : AbsMainActivityFragment(R.layout.fragment_lyrics),
+                 }
+             }
+             positiveButton(res = R.string.save) {
+-                loadLRCLyrics()
++                lyricsViewModel.reload(song)
+             }
+             negativeButton(res = android.R.string.cancel)
+         }
+     }
+ 
+-    private fun loadNormalLyrics() {
+-        val file = File(song.data)
+-        val lyrics = try {
+-            AudioFileIO.read(file).tagOrCreateDefault.getFirst(FieldKey.LYRICS)
+-        } catch (e: Exception) {
+-            e.printStackTrace()
+-            ""
+-        }
+-        binding.normalLyrics.isVisible = !lyrics.isNullOrEmpty()
+-        binding.noLyricsFound.isVisible = lyrics.isNullOrEmpty()
+-        binding.normalLyrics.text = lyrics
++    private fun loadLyrics() {
++        lyricsViewModel.onSongChanged(song)
+     }
+ 
+-    /**
+-     * @return success
+-     */
+-    private fun loadLRCLyrics(): Boolean {
+-        val lrcFile = LyricUtil.getSyncedLyricsFile(song)
+-        if (lrcFile != null) {
+-            binding.lyricsView.loadLrc(lrcFile)
+-        } else {
+-            val embeddedLyrics = LyricUtil.getEmbeddedSyncedLyrics(song.data)
+-            if (embeddedLyrics != null) {
+-                binding.lyricsView.loadLrc(embeddedLyrics)
+-            } else {
+-                binding.lyricsView.setLabel(getString(R.string.empty))
+-                return false
+-            }
++    private fun setupObservers() {
++        lyricsViewModel.lyrics.observe(viewLifecycleOwner) {
++            renderLyrics()
++        }
++        lyricsViewModel.isPlainMode.observe(viewLifecycleOwner) {
++            renderLyrics()
++        }
++        lyricsViewModel.displayMode.observe(viewLifecycleOwner) {
++            renderLyrics()
+         }
+-        return true
+     }
+ 
+-    private fun loadLyrics() {
+-        lyricsType = if (!loadLRCLyrics()) {
+-            binding.lyricsView.isVisible = false
+-            loadNormalLyrics()
+-            LyricsType.NORMAL_LYRICS
++    private fun renderLyrics() {
++        val result = lyricsViewModel.lyrics.value ?: LyricsResult.None
++        val plainMode = lyricsViewModel.isPlainMode.value == true
++        val mode = lyricsViewModel.displayMode.value ?: DisplayMode.NATIVE
++
++        val toggleItem = binding.toolbar.menu.findItem(R.id.action_toggle_synced)
++        val offsetItem = binding.toolbar.menu.findItem(R.id.action_adjust_offset)
++        val languageItem = binding.toolbar.menu.findItem(R.id.action_toggle_romaji)
++        offsetItem?.isVisible = (result is LyricsResult.Synced)
++        toggleItem?.isVisible = (result is LyricsResult.Synced)
++        languageItem?.isVisible = (result !is LyricsResult.None) && lyricsViewModel.canToggleLanguage()
++
++        when (mode) {
++            DisplayMode.ROMAJI -> languageItem?.setTitle(R.string.romaji_mode_enabled)
++            DisplayMode.TRANSLATION -> languageItem?.setTitle(R.string.translation_mode_enabled)
++            DisplayMode.NATIVE -> languageItem?.setTitle(R.string.native_mode_enabled)
++        }
++
++        if (plainMode) {
++            toggleItem?.setIcon(R.drawable.ic_lyrics_outline)
++            toggleItem?.setTitle(R.string.lyrics_mode_synced)
+         } else {
+-            binding.normalLyrics.isVisible = false
+-            binding.noLyricsFound.isVisible = false
+-            binding.lyricsView.isVisible = true
+-            LyricsType.SYNCED_LYRICS
++            toggleItem?.setIcon(R.drawable.ic_lyrics)
++            toggleItem?.setTitle(R.string.lyrics_mode_plain)
++        }
++
++        when (result) {
++            is LyricsResult.Synced -> {
++                if (plainMode) {
++                    binding.lyricsView.isVisible = false
++                    binding.normalLyrics.isVisible = true
++                    binding.noLyricsFound.isVisible = false
++                    binding.normalLyrics.text = result.plainContent
++                    lyricsType = LyricsType.NORMAL_LYRICS
++                } else {
++                    binding.lyricsView.isVisible = true
++                    binding.normalLyrics.isVisible = false
++                    binding.noLyricsFound.isVisible = false
++                    binding.lyricsView.loadLrc(result.lrcContent)
++                    lyricsType = LyricsType.SYNCED_LYRICS
++                    syncedLyrics = result.lrcContent
++                }
++            }
++            is LyricsResult.Plain -> {
++                binding.lyricsView.isVisible = false
++                binding.normalLyrics.isVisible = true
++                binding.noLyricsFound.isVisible = false
++                binding.normalLyrics.text = result.text
++                lyricsType = LyricsType.NORMAL_LYRICS
++            }
++            LyricsResult.None -> {
++                binding.lyricsView.isVisible = false
++                binding.normalLyrics.isVisible = false
++                binding.noLyricsFound.isVisible = true
++                lyricsType = LyricsType.NORMAL_LYRICS
++            }
+         }
+     }
+ 
+diff --git a/app/src/main/java/code/name/monkey/retromusic/fragments/lyrics/LyricsViewModel.kt b/app/src/main/java/code/name/monkey/retromusic/fragments/lyrics/LyricsViewModel.kt
+new file mode 100644
+index 000000000..d17c8b5e9
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/fragments/lyrics/LyricsViewModel.kt
+@@ -0,0 +1,331 @@
++package code.name.monkey.retromusic.fragments.lyrics
++
++import androidx.lifecycle.LiveData
++import androidx.lifecycle.MutableLiveData
++import androidx.lifecycle.ViewModel
++import androidx.lifecycle.viewModelScope
++import code.name.monkey.retromusic.lyrics.LrcParser
++import code.name.monkey.retromusic.lyrics.LyricsCandidate
++import code.name.monkey.retromusic.lyrics.LyricsResult
++import code.name.monkey.retromusic.lyrics.LyricsSource
++import code.name.monkey.retromusic.lyrics.RomajiConverter
++import code.name.monkey.retromusic.lyrics.TimedLine
++import code.name.monkey.retromusic.model.Song
++import code.name.monkey.retromusic.repository.LyricsRepository
++import code.name.monkey.retromusic.util.PreferenceUtil
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++
++enum class DisplayMode {
++    NATIVE,
++    ROMAJI,
++    TRANSLATION
++}
++
++class LyricsViewModel(
++    private val lyricsRepository: LyricsRepository
++) : ViewModel() {
++
++    private val _lyrics = MutableLiveData<LyricsResult>(LyricsResult.None)
++    val lyrics: LiveData<LyricsResult> = _lyrics
++
++    private val _isLoading = MutableLiveData(false)
++    val isLoading: LiveData<Boolean> = _isLoading
++
++    private val _isPlainMode = MutableLiveData(false)
++    val isPlainMode: LiveData<Boolean> = _isPlainMode
++
++    private val _displayMode = MutableLiveData(
++        if (PreferenceUtil.preferRomajiLyrics) DisplayMode.ROMAJI else DisplayMode.NATIVE
++    )
++    val displayMode: LiveData<DisplayMode> = _displayMode
++
++    private val _isRomajiMode = MutableLiveData(PreferenceUtil.preferRomajiLyrics)
++    val isRomajiMode: LiveData<Boolean> = _isRomajiMode
++
++    private var rawResult: LyricsResult = LyricsResult.None
++    private var currentSong: Song? = null
++    private var fetchJob: Job? = null
++    private var publishJob: Job? = null
++
++    fun onSongChanged(song: Song) {
++        if (currentSong?.id == song.id && rawResult !is LyricsResult.None) {
++            publishCurrentLyrics()
++            return
++        }
++        reload(song)
++    }
++
++    fun reload(song: Song) {
++        currentSong = song
++        rawResult = LyricsResult.None
++        _isPlainMode.value = false
++        val preferRomaji = PreferenceUtil.preferRomajiLyrics
++        _displayMode.value = if (preferRomaji) DisplayMode.ROMAJI else DisplayMode.NATIVE
++        _isRomajiMode.value = preferRomaji
++        fetchLyrics(song)
++    }
++
++    fun togglePlainMode() {
++        val current = _isPlainMode.value ?: false
++        _isPlainMode.value = !current
++    }
++
++    fun cycleDisplayMode() {
++        val current = _displayMode.value ?: DisplayMode.NATIVE
++        val supportsRomaji = canShowRomaji()
++        val supportsTranslation = rawResult.hasTranslation()
++
++        val next = when (current) {
++            DisplayMode.NATIVE -> when {
++                supportsRomaji -> DisplayMode.ROMAJI
++                supportsTranslation -> DisplayMode.TRANSLATION
++                else -> DisplayMode.NATIVE
++            }
++            DisplayMode.ROMAJI -> when {
++                supportsTranslation -> DisplayMode.TRANSLATION
++                else -> DisplayMode.NATIVE
++            }
++            DisplayMode.TRANSLATION -> DisplayMode.NATIVE
++        }
++
++        _displayMode.value = next
++        _isRomajiMode.value = (next == DisplayMode.ROMAJI)
++        PreferenceUtil.preferRomajiLyrics = (next == DisplayMode.ROMAJI)
++        publishCurrentLyrics()
++    }
++
++    fun setDisplayMode(mode: DisplayMode) {
++        _displayMode.value = mode
++        _isRomajiMode.value = (mode == DisplayMode.ROMAJI)
++        PreferenceUtil.preferRomajiLyrics = (mode == DisplayMode.ROMAJI)
++        publishCurrentLyrics()
++    }
++
++    fun canShowRomaji(): Boolean {
++        return when (val raw = rawResult) {
++            is LyricsResult.Synced -> raw.hasRomaji() || RomajiConverter.needsTransliteration(raw.plainContent)
++            is LyricsResult.Plain -> raw.hasRomaji() || RomajiConverter.needsTransliteration(raw.text)
++            LyricsResult.None -> false
++        }
++    }
++
++    fun canToggleLanguage(): Boolean = canShowRomaji() || rawResult.hasTranslation()
++
++    private fun publishCurrentLyrics() {
++        publishJob?.cancel()
++        val raw = rawResult
++        val mode = _displayMode.value ?: DisplayMode.NATIVE
++        val expectedSong = currentSong
++
++        if (raw is LyricsResult.None || mode == DisplayMode.NATIVE) {
++            _lyrics.value = raw
++            return
++        }
++
++        publishJob = viewModelScope.launch {
++            val transformed = withContext(Dispatchers.IO) {
++                when (mode) {
++                    DisplayMode.NATIVE -> raw
++                    DisplayMode.ROMAJI -> resolveRomaji(raw, expectedSong)
++                    DisplayMode.TRANSLATION -> resolveTranslation(raw)
++                }
++            }
++            if (currentSong?.id == expectedSong?.id) {
++                _lyrics.value = transformed
++            }
++        }
++    }
++
++    private suspend fun resolveRomaji(result: LyricsResult, song: Song?): LyricsResult {
++        val sampleText = when (result) {
++            is LyricsResult.Synced -> result.plainContent
++            is LyricsResult.Plain -> result.text
++            LyricsResult.None -> return result
++        }
++
++        if (!result.hasRomaji() && !RomajiConverter.needsTransliteration(sampleText)) {
++            return result
++        }
++
++        return when (result) {
++            is LyricsResult.Synced -> {
++                val cachedLines = result.romajiLines ?: result.romajiLrc?.let { LrcParser.parse(it) }
++                if (!cachedLines.isNullOrEmpty()) {
++                    result.copy(lines = cachedLines, rawLrc = result.romajiLrc.orEmpty())
++                } else {
++                    val transliteratedLrc = RomajiConverter.transliterateLrc(result.lrcContent)
++                    val transliteratedLines = LrcParser.parse(transliteratedLrc)
++                        ?: result.lines.map { TimedLine(it.timeMs, RomajiConverter.transliterate(it.text)) }
++                    rawResult = result.copy(romajiLrc = transliteratedLrc, romajiLines = transliteratedLines)
++                    if (song != null) {
++                        lyricsRepository.updateRomajiCache(song, transliteratedLrc, null)
++                    }
++                    result.copy(
++                        lines = transliteratedLines,
++                        rawLrc = transliteratedLrc,
++                        romajiLrc = transliteratedLrc,
++                        romajiLines = transliteratedLines
++                    )
++                }
++            }
++            is LyricsResult.Plain -> {
++                val cachedRomaji = result.romajiText
++                if (!cachedRomaji.isNullOrBlank()) {
++                    result.copy(text = cachedRomaji)
++                } else {
++                    val transliterated = RomajiConverter.transliterate(result.text)
++                    rawResult = result.copy(romajiText = transliterated)
++                    if (song != null) {
++                        lyricsRepository.updateRomajiCache(song, null, transliterated)
++                    }
++                    result.copy(text = transliterated, romajiText = transliterated)
++                }
++            }
++            LyricsResult.None -> result
++        }
++    }
++
++    private fun resolveTranslation(result: LyricsResult): LyricsResult {
++        if (!result.hasTranslation()) return result
++        return when (result) {
++            is LyricsResult.Synced -> {
++                val parsed = result.translationLines ?: result.translationLrc?.let { LrcParser.parse(it) }
++                if (!parsed.isNullOrEmpty()) {
++                    result.copy(lines = parsed, rawLrc = result.translationLrc.orEmpty())
++                } else {
++                    result
++                }
++            }
++            is LyricsResult.Plain -> {
++                val trans = result.translationText
++                if (!trans.isNullOrBlank()) result.copy(text = trans) else result
++            }
++            LyricsResult.None -> result
++        }
++    }
++
++    fun cleanTitle(title: String): String = lyricsRepository.cleanTitle(title)
++
++    fun cleanArtist(artist: String): String = lyricsRepository.cleanArtist(artist)
++
++    fun getLyricsOffset(song: Song): Long {
++        return PreferenceUtil.getLyricsOffsetForKey(lyricsRepository.canonicalSongKey(song), song.id)
++    }
++
++    fun setLyricsOffset(song: Song, offsetMs: Long) {
++        PreferenceUtil.setLyricsOffsetForKey(lyricsRepository.canonicalSongKey(song), song.id, offsetMs)
++        viewModelScope.launch {
++            lyricsRepository.setLyricsOffset(song, offsetMs)
++        }
++    }
++
++    suspend fun searchCandidates(
++        query: String,
++        song: Song,
++        libraryFilter: LyricsSource? = null
++    ): List<LyricsCandidate> {
++        return lyricsRepository.searchCandidates(query, song, libraryFilter)
++    }
++
++    suspend fun hasManualLyrics(song: Song): Boolean {
++        return lyricsRepository.hasManualLyrics(song)
++    }
++
++    fun clearManualLyrics(song: Song) {
++        viewModelScope.launch {
++            _isLoading.value = true
++            lyricsRepository.clearManualLyrics(song)
++            val result = lyricsRepository.getLyrics(song)
++            if (currentSong?.id == song.id) {
++                rawResult = result
++                publishCurrentLyrics()
++                _isLoading.value = false
++            }
++        }
++    }
++
++    fun selectCandidate(song: Song, candidate: LyricsCandidate) {
++        viewModelScope.launch {
++            _isLoading.value = true
++            try {
++                val result = lyricsRepository.selectCandidate(song, candidate)
++                if (currentSong?.id == song.id && result !is LyricsResult.None) {
++                    rawResult = result
++                    publishCurrentLyrics()
++                }
++            } finally {
++                if (currentSong?.id == song.id) {
++                    _isLoading.value = false
++                }
++            }
++        }
++    }
++
++    suspend fun loadFromUrlOrText(song: Song, input: String): Boolean {
++        return withContext(Dispatchers.IO) {
++            val isUrl = input.startsWith("http://", ignoreCase = true) ||
++                input.startsWith("https://", ignoreCase = true)
++            val result = if (isUrl) {
++                lyricsRepository.fetchFromUrl(input) ?: return@withContext false
++            } else {
++                if (LrcParser.isLrc(input)) {
++                    val lines = LrcParser.parse(input)
++                    if (!lines.isNullOrEmpty()) {
++                        LyricsResult.Synced(lines, LyricsSource.MANUAL, input)
++                    } else {
++                        LyricsResult.Plain(input.trim(), LyricsSource.MANUAL)
++                    }
++                } else {
++                    LyricsResult.Plain(input.trim(), LyricsSource.MANUAL)
++                }
++            }
++
++            val syncedStr = if (result is LyricsResult.Synced) result.lrcContent else null
++            val plainStr = when (result) {
++                is LyricsResult.Synced -> result.plainContent
++                is LyricsResult.Plain -> result.text
++                LyricsResult.None -> null
++            }
++
++            val saved = lyricsRepository.saveManualLyrics(song, syncedStr, plainStr, null, LyricsSource.MANUAL)
++            withContext(Dispatchers.Main) {
++                if (currentSong?.id == song.id) {
++                    rawResult = saved
++                    publishCurrentLyrics()
++                }
++            }
++            true
++        }
++    }
++
++    private fun fetchLyrics(song: Song) {
++        fetchJob?.cancel()
++        publishJob?.cancel()
++        fetchJob = viewModelScope.launch {
++            _isLoading.value = true
++            _lyrics.value = LyricsResult.None
++            try {
++                val result = lyricsRepository.getLyrics(song)
++                if (currentSong?.id == song.id) {
++                    rawResult = result
++                    publishCurrentLyrics()
++                }
++            } catch (e: CancellationException) {
++                throw e
++            } catch (_: Exception) {
++                if (currentSong?.id == song.id) {
++                    rawResult = LyricsResult.None
++                    publishCurrentLyrics()
++                }
++            } finally {
++                if (currentSong?.id == song.id) {
++                    _isLoading.value = false
++                }
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/code/name/monkey/retromusic/fragments/player/CoverLyricsFragment.kt b/app/src/main/java/code/name/monkey/retromusic/fragments/player/CoverLyricsFragment.kt
+index afd18c347..24d05c7e6 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/fragments/player/CoverLyricsFragment.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/fragments/player/CoverLyricsFragment.kt
+@@ -20,6 +20,9 @@ import code.name.monkey.retromusic.helper.MusicPlayerRemote
+ import code.name.monkey.retromusic.helper.MusicProgressViewUpdateHelper
+ import code.name.monkey.retromusic.model.lyrics.AbsSynchronizedLyrics
+ import code.name.monkey.retromusic.model.lyrics.Lyrics
++import code.name.monkey.retromusic.fragments.lyrics.LyricsViewModel
++import code.name.monkey.retromusic.lyrics.LyricsResult
++import org.koin.androidx.viewmodel.ext.android.activityViewModel
+ import code.name.monkey.retromusic.util.LyricUtil
+ import code.name.monkey.retromusic.util.PreferenceUtil
+ import code.name.monkey.retromusic.util.color.MediaNotificationProcessor
+@@ -39,6 +42,8 @@ class CoverLyricsFragment : AbsMusicServiceFragment(R.layout.fragment_cover_lyri
+     private val lyricsLine1: TextView get() = binding.playerLyricsLine1
+     private val lyricsLine2: TextView get() = binding.playerLyricsLine2
+ 
++    private val lyricsViewModel: LyricsViewModel by activityViewModel()
++
+     private var lyrics: Lyrics? = null
+ 
+     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+@@ -56,6 +61,7 @@ class CoverLyricsFragment : AbsMusicServiceFragment(R.layout.fragment_cover_lyri
+         binding.playerLyricsLine2.setOnClickListener {
+             goToLyrics(requireActivity())
+         }
++        setupLyricsObserver()
+     }
+ 
+     fun setColors(color: MediaNotificationProcessor) {
+@@ -98,41 +104,64 @@ class CoverLyricsFragment : AbsMusicServiceFragment(R.layout.fragment_cover_lyri
+ 
+     private fun updateLyrics() {
+         lyrics = null
+-        lifecycleScope.launch(Dispatchers.IO) {
+-            val song = MusicPlayerRemote.currentSong
+-            lyrics = try {
+-                val lrcFile: File? = LyricUtil.getSyncedLyricsFile(song)
+-                val data: String = LyricUtil.getStringFromLrc(lrcFile)
+-                Lyrics.parse(song,
+-                    data.ifEmpty {
+-                        // Get Embedded Lyrics
+-                        LyricUtil.getEmbeddedSyncedLyrics(song.data)
+-                    }
+-                )
+-            } catch (err: FileNotFoundException) {
+-                null
+-            } catch (e: CannotReadException) {
+-                null
++        lyricsViewModel.onSongChanged(MusicPlayerRemote.currentSong)
++    }
++
++    private fun setupLyricsObserver() {
++        lyricsViewModel.lyrics.observe(viewLifecycleOwner) { result ->
++        val song = MusicPlayerRemote.currentSong
++        when (result) {
++            is LyricsResult.Synced -> {
++                lyrics = Lyrics.parse(song, result.lrcContent)
++            }
++            is LyricsResult.Plain -> {
++                lyrics = Lyrics.parse(song, result.text)
++            }
++            else -> {
++                lyrics = null
++                hideLyricsLayout()
+             }
+         }
+     }
++}
+ 
+-    override fun onUpdateProgressViews(progress: Int, total: Int) {
+-        if (_binding == null) return
++override fun onUpdateProgressViews(progress: Int, total: Int) {
++    if (_binding == null) return
+ 
+-        if (!isLyricsLayoutVisible()) {
++    if (!isLyricsLayoutVisible()) {
++        hideLyricsLayout()
++        return
++    }
++
++    if (lyrics !is AbsSynchronizedLyrics) {
++        val plain = lyrics?.data
++        if (!plain.isNullOrBlank()) {
++            lyricsLayout.isVisible = true
++            lyricsLayout.alpha = 1f
++            val lines = plain.lines().filter { it.isNotBlank() }
++            val line1 = lines.getOrNull(0).orEmpty()
++            val line2 = lines.getOrNull(1).orEmpty()
++            if (lyricsLine1.text != line1 || lyricsLine2.text != line2) {
++                lyricsLine1.text = line1
++                lyricsLine1.isVisible = line1.isNotEmpty()
++                lyricsLine2.text = line2
++                lyricsLine2.isVisible = line2.isNotEmpty()
++            }
++        } else {
+             hideLyricsLayout()
+-            return
+         }
++        return
++    }
++    val synchronizedLyrics = lyrics as AbsSynchronizedLyrics
+ 
+-        if (lyrics !is AbsSynchronizedLyrics) return
+-        val synchronizedLyrics = lyrics as AbsSynchronizedLyrics
+-
+-        lyricsLayout.isVisible = true
+-        lyricsLayout.alpha = 1f
++    lyricsLayout.isVisible = true
++    lyricsLayout.alpha = 1f
+ 
+         val oldLine = lyricsLine2.text.toString()
+-        val line = synchronizedLyrics.getLine(progress)
++        val song = MusicPlayerRemote.currentSong
++        val offset = lyricsViewModel.getLyricsOffset(song)
++        val effectiveProgress = (progress - offset).coerceAtLeast(0L).toInt()
++        val line = synchronizedLyrics.getLine(effectiveProgress)
+ 
+         if (oldLine != line || oldLine.isEmpty()) {
+             lyricsLine1.text = oldLine
+@@ -163,7 +192,7 @@ class CoverLyricsFragment : AbsMusicServiceFragment(R.layout.fragment_cover_lyri
+     }
+ 
+     private fun isLyricsLayoutVisible(): Boolean {
+-        return lyrics != null && lyrics!!.isSynchronized && lyrics!!.isValid
++        return lyrics != null && lyrics!!.isValid
+     }
+ 
+     private fun hideLyricsLayout() {
+diff --git a/app/src/main/java/code/name/monkey/retromusic/fragments/player/PlayerAlbumCoverFragment.kt b/app/src/main/java/code/name/monkey/retromusic/fragments/player/PlayerAlbumCoverFragment.kt
+index 64a441a74..055d9b322 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/fragments/player/PlayerAlbumCoverFragment.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/fragments/player/PlayerAlbumCoverFragment.kt
+@@ -44,6 +44,9 @@ import code.name.monkey.retromusic.fragments.base.goToLyrics
+ import code.name.monkey.retromusic.helper.MusicPlayerRemote
+ import code.name.monkey.retromusic.helper.MusicProgressViewUpdateHelper
+ import code.name.monkey.retromusic.lyrics.CoverLrcView
++import code.name.monkey.retromusic.lyrics.LyricsResult
++import code.name.monkey.retromusic.fragments.lyrics.LyricsViewModel
++import org.koin.androidx.viewmodel.ext.android.activityViewModel
+ import code.name.monkey.retromusic.model.lyrics.Lyrics
+ import code.name.monkey.retromusic.transform.CarousalPagerTransformer
+ import code.name.monkey.retromusic.transform.ParallaxPagerTransformer
+@@ -76,6 +79,8 @@ class PlayerAlbumCoverFragment : AbsMusicServiceFragment(R.layout.fragment_playe
+ 
+     private val lrcView: CoverLrcView get() = binding.lyricsView
+ 
++    private val lyricsViewModel: LyricsViewModel by activityViewModel()
++
+     var lyrics: Lyrics? = null
+ 
+     fun removeSlideEffect() {
+@@ -89,28 +94,63 @@ class PlayerAlbumCoverFragment : AbsMusicServiceFragment(R.layout.fragment_playe
+     }
+ 
+     private fun updateLyrics() {
+-        val song = MusicPlayerRemote.currentSong
+-        lifecycleScope.launch(Dispatchers.IO) {
+-            val lrcFile = LyricUtil.getSyncedLyricsFile(song)
+-            if (lrcFile != null) {
+-                binding.lyricsView.loadLrc(lrcFile)
+-            } else {
+-                val embeddedLyrics = LyricUtil.getEmbeddedSyncedLyrics(song.data)
+-                if (embeddedLyrics != null) {
+-                    binding.lyricsView.loadLrc(embeddedLyrics)
+-                } else {
+-                    withContext(Dispatchers.Main) {
+-                        binding.lyricsView.reset()
+-                        binding.lyricsView.setLabel(context?.getString(R.string.no_lyrics_found))
+-                    }
++        lyricsViewModel.onSongChanged(MusicPlayerRemote.currentSong)
++    }
++
++    private fun setupLyricsObserver() {
++        lyricsViewModel.lyrics.observe(viewLifecycleOwner) { result ->
++            when (result) {
++                is LyricsResult.Synced -> {
++                    binding.lyricsView.loadLrc(result.lrcContent)
++                    binding.plainLyricsView.text = result.plainContent
++                    updateCoverLyricsVisibility(result)
++                }
++                is LyricsResult.Plain -> {
++                    binding.plainLyricsView.text = result.text
++                    binding.lyricsView.reset()
++                    updateCoverLyricsVisibility(result)
++                }
++                LyricsResult.None -> {
++                    binding.plainLyricsView.text = null
++                    binding.lyricsView.reset()
++                    binding.lyricsView.setLabel(context?.getString(R.string.no_lyrics_found))
++                    updateCoverLyricsVisibility(result)
+                 }
+             }
+         }
+ 
++        lyricsViewModel.isPlainMode.observe(viewLifecycleOwner) {
++            updateCoverLyricsVisibility(lyricsViewModel.lyrics.value ?: LyricsResult.None)
++        }
++    }
++
++    private fun updateCoverLyricsVisibility(result: LyricsResult) {
++        if (!PreferenceUtil.showLyrics || PreferenceUtil.lyricsType != CoverLyricsType.REPLACE_COVER) {
++            binding.lyricsView.isVisible = false
++            binding.plainLyricsScroll.isVisible = false
++            return
++        }
++
++        val showPlain = result is LyricsResult.Plain ||
++                (result is LyricsResult.Synced && lyricsViewModel.isPlainMode.value == true)
++
++        if (showPlain && result !is LyricsResult.None) {
++            binding.lyricsView.isVisible = false
++            binding.plainLyricsScroll.isVisible = true
++            binding.plainLyricsScroll.alpha = 1f
++            binding.viewPager.alpha = 0f
++        } else {
++            binding.plainLyricsScroll.isVisible = false
++            binding.lyricsView.isVisible = true
++            binding.lyricsView.alpha = 1f
++            binding.viewPager.alpha = 0f
++        }
+     }
+ 
+     override fun onUpdateProgressViews(progress: Int, total: Int) {
+-        binding.lyricsView.updateTime(progress.toLong())
++        val song = MusicPlayerRemote.currentSong
++        val offset = lyricsViewModel.getLyricsOffset(song)
++        binding.lyricsView.updateTime((progress.toLong() - offset).coerceAtLeast(0L))
+     }
+ 
+     @SuppressLint("ClickableViewAccessibility")
+@@ -120,6 +160,7 @@ class PlayerAlbumCoverFragment : AbsMusicServiceFragment(R.layout.fragment_playe
+         setupViewPager()
+         progressViewUpdateHelper = MusicProgressViewUpdateHelper(this, 500, 1000)
+         maybeInitLyrics()
++        setupLyricsObserver()
+         lrcView.apply {
+             setDraggable(true) { time ->
+                 MusicPlayerRemote.seekTo(time.toInt())
+@@ -130,6 +171,12 @@ class PlayerAlbumCoverFragment : AbsMusicServiceFragment(R.layout.fragment_playe
+                 goToLyrics(requireActivity())
+             }
+         }
++        binding.plainLyricsScroll.setOnClickListener {
++            goToLyrics(requireActivity())
++        }
++        binding.plainLyricsView.setOnClickListener {
++            goToLyrics(requireActivity())
++        }
+     }
+ 
+     private fun setupViewPager() {
+@@ -219,21 +266,36 @@ class PlayerAlbumCoverFragment : AbsMusicServiceFragment(R.layout.fragment_playe
+     }
+ 
+     private fun showLyrics(visible: Boolean) {
+-        binding.coverLyrics.isVisible = false
+-        binding.lyricsView.isVisible = false
+-        binding.viewPager.isVisible = true
+-        val lyrics: View = if (PreferenceUtil.lyricsType == CoverLyricsType.REPLACE_COVER) {
+-            ObjectAnimator.ofFloat(viewPager, View.ALPHA, if (visible) 0F else 1F).start()
+-            lrcView
+-        } else {
++        if (!visible) {
+             ObjectAnimator.ofFloat(viewPager, View.ALPHA, 1F).start()
+-            binding.coverLyrics
++            binding.lyricsView.isVisible = false
++            binding.plainLyricsScroll.isVisible = false
++            binding.coverLyrics.isVisible = false
++            return
+         }
+-        ObjectAnimator.ofFloat(lyrics, View.ALPHA, if (visible) 1F else 0F).apply {
+-            doOnEnd {
+-                lyrics.isVisible = visible
++
++        val currentLyrics = lyricsViewModel.lyrics.value ?: LyricsResult.None
++        val showPlain = currentLyrics is LyricsResult.Plain ||
++                (currentLyrics is LyricsResult.Synced && lyricsViewModel.isPlainMode.value == true)
++
++        if (PreferenceUtil.lyricsType == CoverLyricsType.REPLACE_COVER) {
++            ObjectAnimator.ofFloat(viewPager, View.ALPHA, 0F).start()
++            binding.coverLyrics.isVisible = false
++            if (showPlain && currentLyrics !is LyricsResult.None) {
++                binding.lyricsView.isVisible = false
++                binding.plainLyricsScroll.isVisible = true
++                binding.plainLyricsScroll.alpha = 1f
++            } else {
++                binding.plainLyricsScroll.isVisible = false
++                binding.lyricsView.isVisible = true
++                binding.lyricsView.alpha = 1f
+             }
+-            start()
++        } else {
++            ObjectAnimator.ofFloat(viewPager, View.ALPHA, 1F).start()
++            binding.lyricsView.isVisible = false
++            binding.plainLyricsScroll.isVisible = false
++            binding.coverLyrics.isVisible = true
++            binding.coverLyrics.alpha = 1f
+         }
+     }
+ 
+@@ -296,16 +358,28 @@ class PlayerAlbumCoverFragment : AbsMusicServiceFragment(R.layout.fragment_playe
+             surfaceColor().isColorLight
+         )
+ 
+-        when (PreferenceUtil.nowPlayingScreen) {
++        val textColor = when (PreferenceUtil.nowPlayingScreen) {
+             Flat, Normal, Material -> if (PreferenceUtil.isAdaptiveColor) {
+                 setLRCViewColors(color.primaryTextColor, color.secondaryTextColor)
++                color.primaryTextColor
+             } else {
+                 setLRCViewColors(primaryColor, secondaryColor)
++                primaryColor
++            }
++            Color, Classic -> {
++                setLRCViewColors(color.primaryTextColor, color.secondaryTextColor)
++                color.primaryTextColor
++            }
++            Blur -> {
++                setLRCViewColors(android.graphics.Color.WHITE, ColorUtil.withAlpha(android.graphics.Color.WHITE, 0.5f))
++                android.graphics.Color.WHITE
++            }
++            else -> {
++                setLRCViewColors(primaryColor, secondaryColor)
++                primaryColor
+             }
+-            Color, Classic -> setLRCViewColors(color.primaryTextColor, color.secondaryTextColor)
+-            Blur -> setLRCViewColors(android.graphics.Color.WHITE, ColorUtil.withAlpha(android.graphics.Color.WHITE, 0.5f))
+-            else -> setLRCViewColors(primaryColor, secondaryColor)
+         }
++        binding.plainLyricsView.setTextColor(textColor)
+     }
+ 
+     fun setCallbacks(listener: Callbacks) {
+diff --git a/app/src/main/java/code/name/monkey/retromusic/lyrics/LrcParser.kt b/app/src/main/java/code/name/monkey/retromusic/lyrics/LrcParser.kt
+new file mode 100644
+index 000000000..9c4540c70
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/lyrics/LrcParser.kt
+@@ -0,0 +1,78 @@
++package code.name.monkey.retromusic.lyrics
++
++import java.util.Locale
++
++/**
++ * Pure Kotlin parser and serializer for LRC lyrics.
++ */
++object LrcParser {
++    // Matches one timestamp like [01:23.45] or [01:23.456] or [01:23:45] or [01:23]
++    private val TAG_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
++
++    /**
++     * Parse raw LRC text into a sorted list of [TimedLine]s.
++     * Returns null if no valid timestamped lines are found.
++     */
++    fun parse(raw: String?): List<TimedLine>? {
++        if (raw.isNullOrBlank()) return null
++
++        val result = mutableListOf<TimedLine>()
++
++        for (rawLine in raw.lines()) {
++            val line = rawLine.trim()
++            if (line.isEmpty()) continue
++
++            // Find all timestamps in this line (handles lines with multiple timestamps)
++            val matches = TAG_REGEX.findAll(line).toList()
++            if (matches.isEmpty()) continue
++
++            // Strip all timestamps to extract the actual lyric text
++            val text = line.replace(TAG_REGEX, "").trim()
++
++            for (match in matches) {
++                val minStr = match.groupValues[1]
++                val secStr = match.groupValues[2]
++                val subSecStr = match.groupValues[3]
++
++                val min = minStr.toLongOrNull() ?: continue
++                val sec = secStr.toLongOrNull() ?: continue
++
++                val ms = when (subSecStr.length) {
++                    1 -> (subSecStr.toLongOrNull() ?: 0L) * 100
++                    2 -> (subSecStr.toLongOrNull() ?: 0L) * 10
++                    3 -> subSecStr.toLongOrNull() ?: 0L
++                    else -> 0L
++                }
++
++                val timeMs = min * 60_000L + sec * 1_000L + ms
++                result.add(TimedLine(timeMs, text))
++            }
++        }
++
++        if (result.isEmpty()) return null
++
++        result.sortBy { it.timeMs }
++        return result
++    }
++
++    /**
++     * Checks if the given raw string contains valid LRC timestamp tags.
++     */
++    fun isLrc(raw: String?): Boolean {
++        if (raw.isNullOrBlank()) return false
++        return TAG_REGEX.containsMatchIn(raw)
++    }
++
++    /**
++     * Convert a list of [TimedLine] back to standard LRC string format.
++     */
++    fun toLrc(lines: List<TimedLine>): String {
++        return lines.joinToString(separator = "\n") { line ->
++            val time = line.timeMs.coerceAtLeast(0L)
++            val minutes = time / 60_000
++            val seconds = (time % 60_000) / 1000
++            val centiseconds = (time % 1000) / 10
++            String.format(Locale.ROOT, "[%02d:%02d.%02d]%s", minutes, seconds, centiseconds, line.text)
++        }
++    }
++}
+diff --git a/app/src/main/java/code/name/monkey/retromusic/lyrics/LyricsResult.kt b/app/src/main/java/code/name/monkey/retromusic/lyrics/LyricsResult.kt
+new file mode 100644
+index 000000000..21323982b
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/lyrics/LyricsResult.kt
+@@ -0,0 +1,70 @@
++package code.name.monkey.retromusic.lyrics
++
++/** A single timestamped line of lyrics. */
++data class TimedLine(val timeMs: Long, val text: String)
++
++/** The source from which lyrics were resolved. */
++enum class LyricsSource {
++    LOCAL_LRC,
++    EMBEDDED,
++    LRCLIB,
++    NETEASE,
++    NAVIDROME,
++    CACHE,
++    MANUAL
++}
++
++/** Sealed result emitted by LyricsRepository. */
++sealed class LyricsResult {
++    open fun hasRomaji(): Boolean = false
++    open fun hasTranslation(): Boolean = false
++
++    data class Synced(
++        val lines: List<TimedLine>,
++        val source: LyricsSource,
++        val rawLrc: String = "",
++        val plainText: String = "",
++        val romajiLrc: String? = null,
++        val romajiLines: List<TimedLine>? = null,
++        val translationLrc: String? = null,
++        val translationLines: List<TimedLine>? = null
++    ) : LyricsResult() {
++        val lrcContent: String
++            get() = rawLrc.ifEmpty { LrcParser.toLrc(lines) }
++
++        val plainContent: String
++            get() = plainText.ifEmpty { lines.joinToString("\n") { it.text } }
++
++        override fun hasRomaji(): Boolean = !romajiLrc.isNullOrBlank()
++        override fun hasTranslation(): Boolean = !translationLrc.isNullOrBlank()
++    }
++
++    data class Plain(
++        val text: String,
++        val source: LyricsSource,
++        val romajiText: String? = null,
++        val translationText: String? = null
++    ) : LyricsResult() {
++        override fun hasRomaji(): Boolean = !romajiText.isNullOrBlank()
++        override fun hasTranslation(): Boolean = !translationText.isNullOrBlank()
++    }
++
++    data object None : LyricsResult()
++}
++
++data class LyricsCandidate(
++    val library: LyricsSource,
++    val title: String,
++    val artist: String,
++    val album: String? = null,
++    val durationSec: Int = 0,
++    val syncedLyrics: String? = null,
++    val plainLyrics: String? = null,
++    val romajiLyrics: String? = null,
++    val translationLyrics: String? = null,
++    val neteaseSongId: Long? = null,
++    val score: Int = 0
++) {
++    val hasSynced: Boolean
++        get() = LyricsScorer.hasMeaningfulLines(syncedLyrics)
++}
+diff --git a/app/src/main/java/code/name/monkey/retromusic/lyrics/LyricsScorer.kt b/app/src/main/java/code/name/monkey/retromusic/lyrics/LyricsScorer.kt
+new file mode 100644
+index 000000000..fbccf6f50
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/lyrics/LyricsScorer.kt
+@@ -0,0 +1,160 @@
++package code.name.monkey.retromusic.lyrics
++
++import code.name.monkey.retromusic.model.Song
++import kotlin.math.abs
++
++/**
++ * Unified scoring and deduplication helper for online/server lyrics candidates.
++ */
++object LyricsScorer {
++
++    private val LRC_TAG_LINE_REGEX = Regex("""^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]""")
++    private val LRC_META_REGEX = Regex("""^\[(?:ar|ti|al|by|offset|re|ve|length):.*\]$""", RegexOption.IGNORE_CASE)
++    private val WHITESPACE_REGEX = Regex("""\s+""")
++
++    data class ScoreInput(
++        val library: String,
++        val trackName: String,
++        val artistName: String,
++        val albumName: String? = null,
++        val durationSec: Int = 0,
++        val syncedLyrics: String? = null,
++        val plainLyrics: String? = null,
++        val translationLyrics: String? = null
++    )
++
++    fun score(candidate: ScoreInput, song: Song): Int {
++        var points = 0
++
++        val cTitleNorm = LyricsUtils.normalizeForComparison(LyricsUtils.cleanTitle(candidate.trackName))
++        val sTitleNorm = LyricsUtils.normalizeForComparison(LyricsUtils.cleanTitle(song.title))
++        points += when {
++            cTitleNorm.isNotEmpty() && cTitleNorm == sTitleNorm -> 55
++            LyricsUtils.isTitleMatch(candidate.trackName, song.title) -> 40
++            else -> -120
++        }
++
++        val targetHasArtist = !LyricsUtils.isUnknownArtist(song.artistName)
++        if (targetHasArtist) {
++            val cArtistNorm = LyricsUtils.normalizeForComparison(LyricsUtils.cleanArtist(candidate.artistName))
++            val sArtistNorm = LyricsUtils.normalizeForComparison(LyricsUtils.cleanArtist(song.artistName))
++            points += when {
++                cArtistNorm.isNotEmpty() && cArtistNorm == sArtistNorm -> 45
++                LyricsUtils.isArtistMatch(candidate.artistName, song.artistName) -> 30
++                else -> -90
++            }
++        }
++
++        val sAlbumNorm = LyricsUtils.normalizeForComparison(song.albumName)
++        val cAlbumNorm = LyricsUtils.normalizeForComparison(candidate.albumName.orEmpty())
++        if (sAlbumNorm.isNotEmpty() && cAlbumNorm.isNotEmpty() && cAlbumNorm == sAlbumNorm) {
++            points += 15
++        }
++
++        if (song.duration > 0L && candidate.durationSec > 0) {
++            val songSec = (song.duration / 1000L).toInt()
++            val diff = abs(candidate.durationSec - songSec)
++            points += when {
++                diff <= 2 -> 25
++                diff <= 5 -> 15
++                diff <= 10 -> 5
++                diff > 20 -> -60
++                else -> -15
++            }
++        }
++
++        val hasRealSynced = hasMeaningfulLines(candidate.syncedLyrics)
++        val hasRealPlain = !candidate.plainLyrics.isNullOrBlank()
++        when {
++            hasRealSynced -> points += 40
++            hasRealPlain -> points += 8
++            else -> points -= 150
++        }
++
++        if (!candidate.translationLyrics.isNullOrBlank()) {
++            points += 5
++        }
++
++        // Prefer native script lyrics over pre-romanized Romaji uploads so users can toggle cleanly
++        val lyricSample = candidate.syncedLyrics ?: candidate.plainLyrics
++        if (isLikelyRomaji(candidate.trackName, song) || isLikelyRomaji(lyricSample, song)) {
++            points -= 25
++        }
++
++        return points
++    }
++
++    fun hasMeaningfulLines(lrc: String?): Boolean {
++        if (lrc.isNullOrBlank()) return false
++        return LrcParser.parse(lrc)?.any { it.text.isNotBlank() } == true
++    }
++
++    fun isLikelyRomaji(text: String?, song: Song): Boolean {
++        if (text.isNullOrBlank()) return false
++        val songNeedsJapanese = RomajiConverter.needsTransliteration(song.title) ||
++            RomajiConverter.needsTransliteration(song.artistName)
++        if (!songNeedsJapanese) return false
++        if (RomajiConverter.needsTransliteration(text)) return false
++        // Sample non-timestamp content
++        val stripped = stripTimestampsAndMeta(text)
++        return stripped.any { it in 'a'..'z' || it in 'A'..'Z' }
++    }
++
++    /**
++     * Generates a normalized fingerprint of lyrics text (ignoring timestamps, LRC metadata tags,
++     * and punctuation/whitespace noise) so identical lyrics from deluxe/re-release albums collapse.
++     */
++    fun contentFingerprint(syncedLyrics: String?, plainLyrics: String?): String {
++        val raw = syncedLyrics?.takeIf { it.isNotBlank() }
++            ?: plainLyrics?.takeIf { it.isNotBlank() }
++            ?: return ""
++        val cleaned = raw.lines()
++            .asSequence()
++            .map { it.trim() }
++            .filter { it.isNotEmpty() && !LRC_META_REGEX.matches(it) }
++            .map { line -> line.replace(Regex("""^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*"""), "").trim() }
++            .filter { it.isNotEmpty() }
++            .joinToString(" ")
++            .lowercase()
++            .replace(WHITESPACE_REGEX, " ")
++            .trim()
++        return cleaned.hashCode().toString() + ":" + cleaned.length
++    }
++
++    fun stripTimestampsAndMeta(lrc: String): String {
++        return lrc.lines()
++            .filter { !LRC_META_REGEX.matches(it.trim()) }
++            .joinToString("\n") { line ->
++                line.trim().replace(Regex("""^(?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*)+"""), "")
++            }
++            .trim()
++    }
++
++    fun <T> deduplicate(
++        items: List<T>,
++        fingerprintSelector: (T) -> String,
++        scoreSelector: (T) -> Int,
++        hasSyncedSelector: (T) -> Boolean
++    ): List<T> {
++        if (items.isEmpty()) return emptyList()
++        val bestByFingerprint = linkedMapOf<String, T>()
++        for (item in items) {
++            val fp = fingerprintSelector(item)
++            if (fp.isEmpty()) continue
++            val existing = bestByFingerprint[fp]
++            if (existing == null) {
++                bestByFingerprint[fp] = item
++            } else {
++                val replace = when {
++                    hasSyncedSelector(item) && !hasSyncedSelector(existing) -> true
++                    !hasSyncedSelector(item) && hasSyncedSelector(existing) -> false
++                    else -> scoreSelector(item) > scoreSelector(existing)
++                }
++                if (replace) {
++                    bestByFingerprint[fp] = item
++                }
++            }
++        }
++        return bestByFingerprint.values.sortedByDescending { scoreSelector(it) }
++    }
++}
+diff --git a/app/src/main/java/code/name/monkey/retromusic/lyrics/LyricsUtils.kt b/app/src/main/java/code/name/monkey/retromusic/lyrics/LyricsUtils.kt
+new file mode 100644
+index 000000000..868cb0013
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/lyrics/LyricsUtils.kt
+@@ -0,0 +1,149 @@
++package code.name.monkey.retromusic.lyrics
++
++import java.text.Normalizer
++
++object LyricsUtils {
++
++    private val BRACKET_NOISE_REGEX = Regex(
++        """[\(\[【（]([^()\[\]【】（）]*\b(?:feat\.?|ft\.?|featuring|with|prod\.?|official|music\s*video|mv|lyric\s*video|lyrics?|audio|hd|hq|4k|remaster(?:ed)?|live|acoustic|instrumental|karaoke|ver\.?|version|edit|mix|remix|tv\s*size|short|full|sped\s*up|slowed(?:\s*down)?|reverb|cover|\d{4})[^()\[\]【】（）]*)[\)\]】）]""",
++        RegexOption.IGNORE_CASE
++    )
++    private val DASH_NOISE_SUFFIX_REGEX = Regex(
++        """\s+[-–—]\s+(?:\d{4}\s+)?(?:remaster(?:ed)?|live(?:\s+at\b.*)?|acoustic(?:\s+ver(?:sion)?)?|instrumental|karaoke|radio\s*edit|single\s*version|album\s*version|tv\s*size(?:\s+ver(?:sion)?)?|short\s*ver(?:sion)?|full\s*ver(?:sion)?|cover|sped\s*up|slowed(?:\s*\+\s*reverb)?|feat\.?\s+.*|ft\.?\s+.*)$""",
++        RegexOption.IGNORE_CASE
++    )
++    private val FEAT_SUFFIX_REGEX = Regex(
++        """\s+(?:feat\.?|ft\.?|featuring|with)\s+.+$""",
++        RegexOption.IGNORE_CASE
++    )
++    private val AUDIO_EXT_REGEX = Regex(
++        """\.(?:mp3|flac|m4a|ogg|opus|wav|aac|wma|alac)$""",
++        RegexOption.IGNORE_CASE
++    )
++    private val ARTIST_SPLIT_REGEX = Regex(
++        """\s*(?:,|&|;|/|\||×|·|、|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|\band\b)\s*""",
++        RegexOption.IGNORE_CASE
++    )
++    private val TITLE_ALT_SPLIT_REGEX = Regex("""\s*(?:/|｜)\s*""")
++    private val PUNCT_REGEX = Regex("""[^\p{L}\p{N}\s]""")
++    private val WHITESPACE_REGEX = Regex("""\s+""")
++
++    fun cleanTitle(title: String): String {
++        var result = Normalizer.normalize(title, Normalizer.Form.NFKC).trim()
++        result = result.replace(AUDIO_EXT_REGEX, "")
++        // Run twice in case multiple noise brackets appear back-to-back
++        repeat(2) {
++            result = result.replace(BRACKET_NOISE_REGEX, "")
++        }
++        result = result.replace(FEAT_SUFFIX_REGEX, "")
++        result = result.replace(DASH_NOISE_SUFFIX_REGEX, "")
++        result = result.replace(WHITESPACE_REGEX, " ").trim()
++        return result.ifBlank { Normalizer.normalize(title, Normalizer.Form.NFKC).trim() }
++    }
++
++    fun cleanArtist(artist: String): String {
++        val nfkc = Normalizer.normalize(artist, Normalizer.Form.NFKC).trim()
++        if (isUnknownArtist(nfkc)) return ""
++        val firstSegment = nfkc.split(ARTIST_SPLIT_REGEX).firstOrNull()?.trim().orEmpty()
++        return firstSegment.replace(WHITESPACE_REGEX, " ").trim()
++    }
++
++    fun isUnknownArtist(artist: String): Boolean {
++        val lower = artist.trim().lowercase()
++        return lower.isEmpty() ||
++            lower == "<unknown>" ||
++            lower == "unknown" ||
++            lower == "unknown artist" ||
++            lower == "various artists"
++    }
++
++    fun normalizeForComparison(text: String): String {
++        return Normalizer.normalize(text, Normalizer.Form.NFKC)
++            .lowercase()
++            .replace(PUNCT_REGEX, " ")
++            .replace(WHITESPACE_REGEX, " ")
++            .trim()
++    }
++
++    fun isTitleMatch(candidateTitle: String, targetTitle: String): Boolean {
++        val normTarget = normalizeForComparison(cleanTitle(targetTitle))
++        if (normTarget.isEmpty()) return false
++
++        val candidateSegments = candidateTitle
++            .split(TITLE_ALT_SPLIT_REGEX)
++            .map { it.trim() }
++            .filter { it.isNotEmpty() }
++            .ifEmpty { listOf(candidateTitle) }
++
++        val targetSegments = targetTitle
++            .split(TITLE_ALT_SPLIT_REGEX)
++            .map { it.trim() }
++            .filter { it.isNotEmpty() }
++            .ifEmpty { listOf(targetTitle) }
++
++        for (cSeg in candidateSegments) {
++            val normC = normalizeForComparison(cleanTitle(cSeg))
++            if (normC.isEmpty()) continue
++            for (tSeg in targetSegments) {
++                val normT = normalizeForComparison(cleanTitle(tSeg))
++                if (normT.isEmpty()) continue
++                if (normC == normT) return true
++
++                val cIsAsian = RomajiConverter.needsTransliteration(cSeg)
++                val tIsAsian = RomajiConverter.needsTransliteration(tSeg)
++                if (cIsAsian != tIsAsian) {
++                    val romajiC = if (cIsAsian) normalizeForComparison(RomajiConverter.transliterate(cleanTitle(cSeg))) else normC
++                    val romajiT = if (tIsAsian) normalizeForComparison(RomajiConverter.transliterate(cleanTitle(tSeg))) else normT
++                    if (romajiC.isNotEmpty() && romajiC == romajiT) return true
++                    // Compare without spaces for compound Romaji spelling differences (e.g. "yozora ni" vs "yozorani")
++                    val compactC = romajiC.replace(" ", "")
++                    val compactT = romajiT.replace(" ", "")
++                    if (compactC.length >= 3 && compactC == compactT) return true
++                }
++            }
++        }
++        return false
++    }
++
++    fun isArtistMatch(candidateArtist: String, targetArtist: String): Boolean {
++        if (isUnknownArtist(candidateArtist) || isUnknownArtist(targetArtist)) return false
++
++        val cArtists = extractArtistVariants(candidateArtist)
++        val tArtists = extractArtistVariants(targetArtist)
++        if (cArtists.isEmpty() || tArtists.isEmpty()) return false
++
++        for (c in cArtists) {
++            val normC = normalizeForComparison(c)
++            if (normC.isEmpty()) continue
++            val cIsAsian = RomajiConverter.needsTransliteration(c)
++            val cWordSet = normC.split(" ").filter { it.isNotEmpty() }.toSet()
++
++            for (t in tArtists) {
++                val normT = normalizeForComparison(t)
++                if (normT.isEmpty()) continue
++                if (normC == normT) return true
++
++                // Same artist written with first/last name swapped (requires 2+ multi-char words)
++                val tWordSet = normT.split(" ").filter { it.isNotEmpty() }.toSet()
++                if (cWordSet.size >= 2 && cWordSet == tWordSet) return true
++
++                val tIsAsian = RomajiConverter.needsTransliteration(t)
++                if (cIsAsian != tIsAsian) {
++                    val romC = if (cIsAsian) normalizeForComparison(RomajiConverter.transliterate(c)) else normC
++                    val romT = if (tIsAsian) normalizeForComparison(RomajiConverter.transliterate(t)) else normT
++                    if (romC.isNotEmpty() && romC == romT) return true
++                    val romCWords = romC.split(" ").filter { it.isNotEmpty() }.toSet()
++                    val romTWords = romT.split(" ").filter { it.isNotEmpty() }.toSet()
++                    if (romCWords.size >= 2 && romCWords == romTWords) return true
++                }
++            }
++        }
++        return false
++    }
++
++    private fun extractArtistVariants(artist: String): List<String> {
++        val nfkc = Normalizer.normalize(artist, Normalizer.Form.NFKC).trim()
++        val split = nfkc.split(ARTIST_SPLIT_REGEX).map { it.trim() }.filter { !isUnknownArtist(it) }
++        return (listOf(nfkc) + split).distinct()
++    }
++}
+diff --git a/app/src/main/java/code/name/monkey/retromusic/lyrics/RomajiConverter.kt b/app/src/main/java/code/name/monkey/retromusic/lyrics/RomajiConverter.kt
+new file mode 100644
+index 000000000..6e3db97f7
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/lyrics/RomajiConverter.kt
+@@ -0,0 +1,195 @@
++package code.name.monkey.retromusic.lyrics
++
++import com.atilika.kuromoji.ipadic.Token
++import com.atilika.kuromoji.ipadic.Tokenizer
++import dev.esnault.wanakana.core.Wanakana
++import java.text.Normalizer
++
++/**
++ * Converts Japanese lyrics (Kanji, Hiragana, Katakana) to Hepburn Romaji using
++ * Kuromoji morphological analysis and WanaKana kana transliteration.
++ */
++object RomajiConverter {
++
++    @Volatile
++    private var tokenizer: Tokenizer? = null
++    private val tokenizerLock = Any()
++
++    private val LEADING_LRC_TAGS_REGEX = Regex("""^((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*)+)(.*)$""")
++    private val LRC_METADATA_REGEX = Regex("""^\[(?:ar|ti|al|by|offset|re|ve|length):.*\]$""", RegexOption.IGNORE_CASE)
++    private val NON_JOINING_PUNCT = setOf('「', '『', '（', '(', '[', '{', '"', '\'')
++    private val CLOSING_OR_JOIN_PUNCT = setOf(
++        '」', '』', '）', ')', ']', '}', '。', '、', '，', '．', '！', '？',
++        '!', '?', ',', '.', ':', ';', '…', '〜', '~'
++    )
++
++    fun prewarm() {
++        getTokenizer()
++    }
++
++    fun needsTransliteration(text: String): Boolean {
++        if (text.isBlank()) return false
++        var hasKana = false
++        var hasKanji = false
++        var hasHangul = false
++        for (ch in text) {
++            when {
++                isKana(ch) -> hasKana = true
++                isKanji(ch) -> hasKanji = true
++                ch in '\uAC00'..'\uD7AF' -> hasHangul = true
++            }
++        }
++        if (hasKana) return true
++        // Multi-line CJK text with zero kana is typically Chinese rather than Japanese lyrics;
++        // still allow short titles (e.g. "紅蓮華") to be transliterated.
++        return hasKanji && !hasHangul && text.trim().length <= 24
++    }
++
++    fun transliterate(text: String): String {
++        if (text.isBlank()) return text
++        return text.lines().joinToString("\n") { line ->
++            if (line.isBlank()) "" else transliterateSingleLine(line)
++        }
++    }
++
++    fun transliterateLrc(lrcContent: String): String {
++        if (lrcContent.isBlank()) return lrcContent
++        return lrcContent.lines().joinToString("\n") { line ->
++            val trimmed = line.trim()
++            if (trimmed.isEmpty() || LRC_METADATA_REGEX.matches(trimmed)) {
++                line
++            } else {
++                val match = LEADING_LRC_TAGS_REGEX.matchEntire(line)
++                if (match != null) {
++                    val tags = match.groupValues[1]
++                    val body = match.groupValues[2]
++                    if (body.isBlank()) line else "$tags${transliterateSingleLine(body)}"
++                } else {
++                    transliterateSingleLine(line)
++                }
++            }
++        }
++    }
++
++    private fun transliterateSingleLine(line: String): String {
++        if (!line.any { isKana(it) || isKanji(it) }) {
++            return line
++        }
++
++        val normalized = Normalizer.normalize(line, Normalizer.Form.NFKC)
++        val analyzer = getTokenizer() ?: return Wanakana.toRomaji(normalized).trim()
++        val tokens = analyzer.tokenize(normalized)
++        if (tokens.isEmpty()) return line
++
++        val out = StringBuilder()
++        var i = 0
++        var prevToken: Token? = null
++        var prevEndedNoSpace = true
++
++        while (i < tokens.size) {
++            val token = tokens[i]
++            val surface = token.surface
++
++            if (surface.isBlank()) {
++                if (out.isNotEmpty() && !out.endsWith(" ")) {
++                    out.append(' ')
++                }
++                prevToken = null
++                prevEndedNoSpace = true
++                i++
++                continue
++            }
++
++            if (!containsJapanese(surface)) {
++                val isClosingPunct = surface.all { it in CLOSING_OR_JOIN_PUNCT }
++                if (!prevEndedNoSpace && !isClosingPunct && prevToken != null) {
++                    out.append(' ')
++                }
++                out.append(surface)
++                prevEndedNoSpace = surface.last() in NON_JOINING_PUNCT
++                prevToken = if (isClosingPunct || surface.last() in NON_JOINING_PUNCT) null else token
++                i++
++                continue
++            }
++
++            // Merge sokuon ("っ" / "ッ") at end of a reading with the following word token so WanaKana doubles the consonant properly.
++            var combinedReading = tokenReadingForRomaji(token)
++            var consumedUntil = i
++            while (
++                (combinedReading.endsWith("ッ") || combinedReading.endsWith("っ")) &&
++                consumedUntil + 1 < tokens.size &&
++                tokens[consumedUntil + 1].surface.isNotBlank() &&
++                containsJapanese(tokens[consumedUntil + 1].surface)
++            ) {
++                consumedUntil++
++                combinedReading += tokenReadingForRomaji(tokens[consumedUntil])
++            }
++
++            val romajiPart = Wanakana.toRomaji(combinedReading)
++            val isJoiner = shouldAttachToPrevious(token, prevToken)
++
++            if (out.isNotEmpty() && !out.endsWith(" ") && !prevEndedNoSpace && !isJoiner) {
++                out.append(' ')
++            }
++            out.append(romajiPart)
++
++            val lastToken = tokens[consumedUntil]
++            prevToken = lastToken
++            prevEndedNoSpace = lastToken.surface.lastOrNull() in NON_JOINING_PUNCT
++            i = consumedUntil + 1
++        }
++
++        return out.toString()
++            .replace(Regex(""" +([,.!?)\]」』）])"""), "$1")
++            .replace(Regex(""" {2,}"""), " ")
++            .trim()
++    }
++
++    private fun tokenReadingForRomaji(token: Token): String {
++        val pos1 = token.partOfSpeechLevel1
++        val surface = token.surface
++        if (pos1 == "助詞") {
++            when (surface) {
++                "は" -> return "ワ"
++                "へ" -> return "エ"
++            }
++        }
++        val reading = token.reading
++        if (!reading.isNullOrBlank() && reading != "*") {
++            return reading
++        }
++        return surface
++    }
++
++    private fun shouldAttachToPrevious(current: Token, previous: Token?): Boolean {
++        if (previous == null) return true
++        if (current.partOfSpeechLevel1 == "記号") {
++            return current.surface.all { it in CLOSING_OR_JOIN_PUNCT }
++        }
++        if (previous.partOfSpeechLevel1 == "接頭詞") return true
++        if (current.partOfSpeechLevel1 == "助動詞") return true
++        if (current.partOfSpeechLevel2 == "接尾") return true
++        if (current.partOfSpeechLevel1 == "助詞" && current.partOfSpeechLevel2 == "接続助詞") return true
++        if (current.surface.all { it == 'っ' || it == 'ッ' || it == 'ー' }) return true
++        return false
++    }
++
++    private fun containsJapanese(text: String): Boolean = text.any { isKana(it) || isKanji(it) }
++
++    private fun isKana(ch: Char): Boolean =
++        ch in '\u3040'..'\u309F' || // Hiragana
++            ch in '\u30A0'..'\u30FF' || // Katakana
++            ch in '\uFF66'..'\uFF9F' || // Half-width Katakana
++            ch == 'ー'
++
++    private fun isKanji(ch: Char): Boolean =
++        ch in '\u4E00'..'\u9FFF' ||
++            ch in '\u3400'..'\u4DBF'
++
++    private fun getTokenizer(): Tokenizer? {
++        tokenizer?.let { return it }
++        return synchronized(tokenizerLock) {
++            tokenizer ?: runCatching { Tokenizer() }.getOrNull()?.also { tokenizer = it }
++        }
++    }
++}
+diff --git a/app/src/main/java/code/name/monkey/retromusic/network/LrclibModels.kt b/app/src/main/java/code/name/monkey/retromusic/network/LrclibModels.kt
+new file mode 100644
+index 000000000..78ff031cb
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/network/LrclibModels.kt
+@@ -0,0 +1,14 @@
++package code.name.monkey.retromusic.network
++
++import com.google.gson.annotations.SerializedName
++
++data class LrclibResponse(
++    @SerializedName("id") val id: Long? = null,
++    @SerializedName("trackName") val trackName: String? = null,
++    @SerializedName("artistName") val artistName: String? = null,
++    @SerializedName("albumName") val albumName: String? = null,
++    @SerializedName("duration") val duration: Double? = null,
++    @SerializedName("instrumental") val instrumental: Boolean = false,
++    @SerializedName("plainLyrics") val plainLyrics: String? = null,
++    @SerializedName("syncedLyrics") val syncedLyrics: String? = null
++)
+diff --git a/app/src/main/java/code/name/monkey/retromusic/network/LrclibService.kt b/app/src/main/java/code/name/monkey/retromusic/network/LrclibService.kt
+new file mode 100644
+index 000000000..30c38af7e
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/network/LrclibService.kt
+@@ -0,0 +1,21 @@
++package code.name.monkey.retromusic.network
++
++import retrofit2.http.GET
++import retrofit2.http.Query
++
++interface LrclibService {
++    @GET("api/get")
++    suspend fun getLyrics(
++        @Query("track_name") trackName: String,
++        @Query("artist_name") artistName: String,
++        @Query("album_name") albumName: String? = null,
++        @Query("duration") duration: Int? = null
++    ): LrclibResponse
++
++    @GET("api/search")
++    suspend fun searchLyrics(
++        @Query("track_name") trackName: String? = null,
++        @Query("artist_name") artistName: String? = null,
++        @Query("q") query: String? = null
++    ): List<LrclibResponse>
++}
+diff --git a/app/src/main/java/code/name/monkey/retromusic/network/NeteaseService.kt b/app/src/main/java/code/name/monkey/retromusic/network/NeteaseService.kt
+new file mode 100644
+index 000000000..00d1ae9bc
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/network/NeteaseService.kt
+@@ -0,0 +1,71 @@
++package code.name.monkey.retromusic.network
++
++import com.google.gson.annotations.SerializedName
++import retrofit2.http.GET
++import retrofit2.http.Query
++
++interface NeteaseService {
++    @GET("api/cloudsearch/pc")
++    suspend fun searchSongs(
++        @Query("s") query: String,
++        @Query("type") type: Int = 1,
++        @Query("offset") offset: Int = 0,
++        @Query("limit") limit: Int = 10
++    ): NeteaseSearchResponse
++
++    @GET("api/song/lyric")
++    suspend fun getLyrics(
++        @Query("id") songId: Long,
++        @Query("lv") lv: Int = -1,
++        @Query("kv") kv: Int = -1,
++        @Query("tv") tv: Int = -1,
++        @Query("rv") rv: Int = -1
++    ): NeteaseLyricResponse
++}
++
++data class NeteaseSearchResponse(
++    @SerializedName("result") val result: NeteaseSearchResult? = null,
++    @SerializedName("code") val code: Int = 0
++)
++
++data class NeteaseSearchResult(
++    @SerializedName("songs") val songs: List<NeteaseSong>? = null,
++    @SerializedName("songCount") val songCount: Int = 0
++)
++
++data class NeteaseSong(
++    @SerializedName("id") val id: Long = 0L,
++    @SerializedName("name") val name: String? = null,
++    @SerializedName("ar") val ar: List<NeteaseArtist>? = null,
++    @SerializedName("al") val al: NeteaseAlbum? = null,
++    @SerializedName("dt") val dt: Long? = null // duration in ms
++) {
++    val artistName: String
++        get() = ar?.joinToString(", ") { it.name.orEmpty() }?.trim().orEmpty()
++
++    val albumName: String
++        get() = al?.name.orEmpty()
++}
++
++data class NeteaseArtist(
++    @SerializedName("id") val id: Long = 0L,
++    @SerializedName("name") val name: String? = null
++)
++
++data class NeteaseAlbum(
++    @SerializedName("id") val id: Long = 0L,
++    @SerializedName("name") val name: String? = null
++)
++
++data class NeteaseLyricResponse(
++    @SerializedName("lrc") val lrc: NeteaseLyricContent? = null,
++    @SerializedName("romalrc") val romalrc: NeteaseLyricContent? = null,
++    @SerializedName("tlyric") val tlyric: NeteaseLyricContent? = null,
++    @SerializedName("uncollected") val uncollected: Boolean? = null,
++    @SerializedName("code") val code: Int = 0
++)
++
++data class NeteaseLyricContent(
++    @SerializedName("version") val version: Int? = null,
++    @SerializedName("lyric") val lyric: String? = null
++)
+diff --git a/app/src/main/java/code/name/monkey/retromusic/network/RetrofitClient.kt b/app/src/main/java/code/name/monkey/retromusic/network/RetrofitClient.kt
+index 18550e0f6..25738eff2 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/network/RetrofitClient.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/network/RetrofitClient.kt
+@@ -85,4 +85,46 @@ fun provideLyrics(retrofit: Retrofit): LyricsRestService {
+         .addConverterFactory(LyricsConverterFactory())
+         .build()
+     return newBuilder.create(LyricsRestService::class.java)
++}
++
++fun provideLrclib(@Suppress("UNUSED_PARAMETER") client: OkHttpClient): LrclibService {
++    val okHttpClient = OkHttpClient.Builder()
++        .connectTimeout(10, TimeUnit.SECONDS)
++        .readTimeout(10, TimeUnit.SECONDS)
++        .addInterceptor { chain ->
++            val request = chain.request().newBuilder()
++                .header("User-Agent", "RetroDrome/1.0 (https://github.com/Zephyr73/RetroDrome)")
++                .build()
++            chain.proceed(request)
++        }
++        .build()
++
++    return Retrofit.Builder()
++        .baseUrl("https://lrclib.net/")
++        .client(okHttpClient)
++        .addConverterFactory(GsonConverterFactory.create())
++        .build()
++        .create(LrclibService::class.java)
++}
++
++fun provideNetease(@Suppress("UNUSED_PARAMETER") client: OkHttpClient): NeteaseService {
++    val okHttpClient = OkHttpClient.Builder()
++        .connectTimeout(10, TimeUnit.SECONDS)
++        .readTimeout(10, TimeUnit.SECONDS)
++        .addInterceptor { chain ->
++            val request = chain.request().newBuilder()
++                .header("Referer", "https://music.163.com/")
++                .header("Cookie", "os=pc; appver=2.7.1")
++                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
++                .build()
++            chain.proceed(request)
++        }
++        .build()
++
++    return Retrofit.Builder()
++        .baseUrl("https://music.163.com/")
++        .client(okHttpClient)
++        .addConverterFactory(GsonConverterFactory.create())
++        .build()
++        .create(NeteaseService::class.java)
+ }
+\ No newline at end of file
+diff --git a/app/src/main/java/code/name/monkey/retromusic/repository/LyricsRepository.kt b/app/src/main/java/code/name/monkey/retromusic/repository/LyricsRepository.kt
+new file mode 100644
+index 000000000..e75302160
+--- /dev/null
++++ b/app/src/main/java/code/name/monkey/retromusic/repository/LyricsRepository.kt
+@@ -0,0 +1,827 @@
++package code.name.monkey.retromusic.repository
++
++import android.util.Log
++import code.name.monkey.retromusic.db.lyrics.CachedLyricsDao
++import code.name.monkey.retromusic.db.lyrics.CachedLyricsEntity
++import code.name.monkey.retromusic.lyrics.LrcParser
++import code.name.monkey.retromusic.lyrics.LyricsCandidate
++import code.name.monkey.retromusic.lyrics.LyricsResult
++import code.name.monkey.retromusic.lyrics.LyricsScorer
++import code.name.monkey.retromusic.lyrics.LyricsSource
++import code.name.monkey.retromusic.lyrics.LyricsUtils
++import code.name.monkey.retromusic.lyrics.RomajiConverter
++import code.name.monkey.retromusic.lyrics.TimedLine
++import code.name.monkey.retromusic.model.Song
++import code.name.monkey.retromusic.network.LrclibResponse
++import code.name.monkey.retromusic.network.LrclibService
++import code.name.monkey.retromusic.network.NeteaseService
++import code.name.monkey.retromusic.network.subsonic.SubsonicClientFactory
++import code.name.monkey.retromusic.network.subsonic.SubsonicMapper
++import code.name.monkey.retromusic.network.subsonic.SubsonicPreferences
++import code.name.monkey.retromusic.util.LyricUtil
++import code.name.monkey.retromusic.util.PreferenceUtil
++import com.google.gson.Gson
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.async
++import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.withContext
++import okhttp3.Request
++import org.jaudiotagger.audio.AudioFileIO
++import org.jaudiotagger.tag.FieldKey
++import java.io.File
++import java.util.Locale
++
++/**
++ * Resolves lyrics across user selections, local files, Navidrome, LRCLIB, and NetEase
++ * with a single canonical Room cache and deduplicated candidate search.
++ */
++class LyricsRepository(
++    private val lrclibService: LrclibService,
++    private val neteaseService: NeteaseService,
++    private val cachedLyricsDao: CachedLyricsDao
++) {
++
++    companion object {
++        private const val TAG = "LyricsRepository"
++        private const val CACHE_TTL_MS = 14L * 24 * 60 * 60 * 1000
++        private const val AUTO_SCORE_THRESHOLD_LRCLIB = 60
++        private const val AUTO_SCORE_THRESHOLD_NETEASE = 65
++        private const val MANUAL_SOURCE_PREFIX = "manual:"
++    }
++
++    private val gson = Gson()
++    @Volatile
++    private var evictedThisSession = false
++
++    fun cleanTitle(title: String): String = LyricsUtils.cleanTitle(title)
++
++    fun cleanArtist(artist: String): String = LyricsUtils.cleanArtist(artist)
++
++    fun canonicalSongKey(song: Song): String {
++        val artist = LyricsUtils.normalizeForComparison(cleanArtist(song.artistName))
++        val title = LyricsUtils.normalizeForComparison(cleanTitle(song.title))
++        if (title.isBlank() && artist.isBlank()) return "song_id:${song.id}"
++        if (artist.isBlank()) {
++            val album = LyricsUtils.normalizeForComparison(song.albumName)
++            return if (album.isNotBlank()) "unknown:$album|||$title" else "song_id:${song.id}|||$title"
++        }
++        return "$artist|||$title"
++    }
++
++    private fun legacyKeys(song: Song): List<String> {
++        val cleanA = cleanArtist(song.artistName).lowercase(Locale.ROOT)
++        val cleanT = cleanTitle(song.title).lowercase(Locale.ROOT)
++        val rawA = song.artistName.trim().lowercase(Locale.ROOT)
++        val rawT = song.title.trim().lowercase(Locale.ROOT)
++        return listOf("$cleanA|||$cleanT", "$rawA|||$rawT").distinct()
++    }
++
++    suspend fun getLyrics(song: Song): LyricsResult = withContext(Dispatchers.IO) {
++        evictStaleCacheOnce()
++        val key = canonicalSongKey(song)
++
++        // 1. User's explicit/manual selection takes highest precedence
++        tryManualSelection(song, key)?.let { return@withContext it }
++
++        val isRemoteStream = song.data.startsWith("http://", ignoreCase = true) ||
++            song.data.startsWith("https://", ignoreCase = true)
++
++        // 2. Local .lrc sidecar & embedded synchronized tags
++        if (!isRemoteStream) {
++            tryLocalLrc(song)?.let { return@withContext it }
++            tryEmbeddedSynced(song)?.let { return@withContext it }
++        }
++
++        // 3. Cached automatic result (not expired)
++        tryCachedAutomatic(key)?.let { return@withContext it }
++
++        // 4. Online / Navidrome server lyrics (prefer synced over plain)
++        var navidromePlainFallback: LyricsResult.Plain? = null
++        if (PreferenceUtil.isNavidromeLyricsEnabled && SubsonicPreferences.isActive) {
++            when (val naviResult = tryNavidrome(song)) {
++                is LyricsResult.Synced -> {
++                    cacheAutomaticResult(key, naviResult, "navidrome")
++                    return@withContext naviResult
++                }
++                is LyricsResult.Plain -> navidromePlainFallback = naviResult
++                LyricsResult.None -> Unit
++            }
++        }
++
++        if (PreferenceUtil.isLrclibEnabled) {
++            tryLrclib(song)?.let { lrclibResult ->
++                if (lrclibResult is LyricsResult.Synced || navidromePlainFallback == null) {
++                    cacheAutomaticResult(key, lrclibResult, "lrclib")
++                    return@withContext lrclibResult
++                }
++            }
++        }
++
++        if (PreferenceUtil.isNeteaseLyricsEnabled) {
++            tryNetease(song)?.let { neteaseResult ->
++                if (neteaseResult is LyricsResult.Synced || navidromePlainFallback == null) {
++                    cacheAutomaticResult(key, neteaseResult, "netease")
++                    return@withContext neteaseResult
++                }
++            }
++        }
++
++        if (navidromePlainFallback != null) {
++            cacheAutomaticResult(key, navidromePlainFallback, "navidrome")
++            return@withContext navidromePlainFallback
++        }
++
++        // 5. Embedded plain lyrics fallback
++        if (!isRemoteStream) {
++            tryEmbeddedPlain(song)?.let { return@withContext it }
++        }
++
++        LyricsResult.None
++    }
++
++    suspend fun searchCandidates(
++        query: String,
++        song: Song,
++        libraryFilter: LyricsSource? = null
++    ): List<LyricsCandidate> = withContext(Dispatchers.IO) {
++        val trimmedQuery = query.trim()
++        if (trimmedQuery.isEmpty() && libraryFilter != LyricsSource.NAVIDROME) {
++            return@withContext emptyList()
++        }
++
++        coroutineScope {
++            val lrclibJob = if (libraryFilter == null || libraryFilter == LyricsSource.LRCLIB) {
++                async { searchLrclibCandidates(trimmedQuery, song) }
++            } else null
++
++            val neteaseJob = if (libraryFilter == null || libraryFilter == LyricsSource.NETEASE) {
++                async { searchNeteaseCandidates(trimmedQuery, song) }
++            } else null
++
++            val navidromeJob = if (
++                (libraryFilter == null || libraryFilter == LyricsSource.NAVIDROME) &&
++                SubsonicPreferences.isActive
++            ) {
++                async { fetchNavidromeCandidate(song) }
++            } else null
++
++            val combined = buildList {
++                navidromeJob?.await()?.let { add(it) }
++                lrclibJob?.await()?.let { addAll(it) }
++                neteaseJob?.await()?.let { addAll(it) }
++            }
++
++            deduplicateAndRank(combined)
++        }
++    }
++
++    suspend fun selectCandidate(song: Song, candidate: LyricsCandidate): LyricsResult = withContext(Dispatchers.IO) {
++        val resolvedCandidate = if (
++            candidate.library == LyricsSource.NETEASE &&
++            candidate.syncedLyrics.isNullOrBlank() &&
++            candidate.plainLyrics.isNullOrBlank() &&
++            candidate.neteaseSongId != null
++        ) {
++            fetchNeteaseCandidateLyrics(candidate) ?: candidate
++        } else {
++            candidate
++        }
++
++        val synced = resolvedCandidate.syncedLyrics?.takeIf { it.isNotBlank() }
++        val plain = resolvedCandidate.plainLyrics?.takeIf { it.isNotBlank() }
++        val romaji = resolvedCandidate.romajiLyrics?.takeIf { it.isNotBlank() }
++        val translation = resolvedCandidate.translationLyrics?.takeIf { it.isNotBlank() }
++
++        val result = buildResult(
++            syncedLyrics = synced,
++            plainLyrics = plain,
++            translationLyrics = translation,
++            source = resolvedCandidate.library,
++            cachedRomaji = romaji
++        )
++
++        saveManualLyricsInternal(
++            song = song,
++            syncedLyrics = synced,
++            plainLyrics = plain,
++            translationLyrics = translation,
++            library = resolvedCandidate.library,
++            providedRomaji = romaji
++        )
++        result
++    }
++
++    suspend fun saveManualLyrics(
++        song: Song,
++        syncedLyrics: String?,
++        plainLyrics: String?,
++        translationLyrics: String? = null,
++        library: LyricsSource = LyricsSource.MANUAL
++    ): LyricsResult = withContext(Dispatchers.IO) {
++        saveManualLyricsInternal(song, syncedLyrics, plainLyrics, translationLyrics, library)
++        buildResult(syncedLyrics, plainLyrics, translationLyrics, library)
++    }
++
++    suspend fun hasManualLyrics(song: Song): Boolean = withContext(Dispatchers.IO) {
++        val key = canonicalSongKey(song)
++        val primary = cachedLyricsDao.get(key)
++        if (primary != null && (primary.isManualSelection || primary.source.startsWith("manual"))) {
++            return@withContext true
++        }
++        legacyKeys(song).any { legKey ->
++            val leg = cachedLyricsDao.get(legKey)
++            leg != null && (leg.isManualSelection || leg.source.startsWith("manual"))
++        }
++    }
++
++    suspend fun clearManualLyrics(song: Song) = withContext(Dispatchers.IO) {
++        cachedLyricsDao.delete(canonicalSongKey(song))
++        legacyKeys(song).forEach { cachedLyricsDao.delete(it) }
++    }
++
++    suspend fun updateRomajiCache(song: Song, romajiLrc: String?, romajiPlain: String?) = withContext(Dispatchers.IO) {
++        val key = canonicalSongKey(song)
++        val existing = cachedLyricsDao.get(key) ?: return@withContext
++        val updatedRomaji = romajiLrc ?: romajiPlain ?: return@withContext
++        cachedLyricsDao.upsert(existing.copy(romajiLyrics = updatedRomaji))
++    }
++
++    suspend fun getLyricsOffset(song: Song): Long = withContext(Dispatchers.IO) {
++        val key = canonicalSongKey(song)
++        val cached = cachedLyricsDao.get(key)
++        if (cached != null && cached.offsetMs != 0L) {
++            return@withContext cached.offsetMs
++        }
++        PreferenceUtil.getLyricsOffsetForKey(key, song.id)
++    }
++
++    suspend fun setLyricsOffset(song: Song, offsetMs: Long) = withContext(Dispatchers.IO) {
++        val key = canonicalSongKey(song)
++        PreferenceUtil.setLyricsOffsetForKey(key, song.id, offsetMs)
++        cachedLyricsDao.updateOffset(key, offsetMs)
++    }
++
++    suspend fun fetchFromUrl(url: String): LyricsResult? = withContext(Dispatchers.IO) {
++        val trimmedUrl = url.trim()
++        if (trimmedUrl.isEmpty()) return@withContext null
++        try {
++            val request = Request.Builder().url(trimmedUrl).build()
++            SubsonicClientFactory.getOkHttpClient().newCall(request).execute().use { response ->
++                if (!response.isSuccessful) return@withContext null
++                val body = response.body?.string() ?: return@withContext null
++                val trimmedBody = body.trim()
++                if (trimmedBody.isEmpty()) return@withContext null
++
++                if (trimmedBody.startsWith("{")) {
++                    val lrclibResp = runCatching {
++                        gson.fromJson(trimmedBody, LrclibResponse::class.java)
++                    }.getOrNull()
++                    if (lrclibResp != null) {
++                        val synced = lrclibResp.syncedLyrics
++                        if (!synced.isNullOrBlank()) {
++                            val lines = LrcParser.parse(synced)
++                            if (lines != null) {
++                                return@withContext LyricsResult.Synced(
++                                    lines = lines,
++                                    source = LyricsSource.MANUAL,
++                                    rawLrc = synced,
++                                    plainText = lrclibResp.plainLyrics.orEmpty()
++                                )
++                            }
++                        }
++                        if (!lrclibResp.plainLyrics.isNullOrBlank()) {
++                            return@withContext LyricsResult.Plain(lrclibResp.plainLyrics, LyricsSource.MANUAL)
++                        }
++                    }
++                }
++
++                if (LrcParser.isLrc(trimmedBody)) {
++                    val lines = LrcParser.parse(trimmedBody)
++                    if (lines != null) {
++                        return@withContext LyricsResult.Synced(
++                            lines = lines,
++                            source = LyricsSource.MANUAL,
++                            rawLrc = trimmedBody
++                        )
++                    }
++                }
++                LyricsResult.Plain(trimmedBody, LyricsSource.MANUAL)
++            }
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Exception) {
++            Log.e(TAG, "Error fetching lyrics from URL: $trimmedUrl", e)
++            null
++        }
++    }
++
++    private suspend fun saveManualLyricsInternal(
++        song: Song,
++        syncedLyrics: String?,
++        plainLyrics: String?,
++        translationLyrics: String?,
++        library: LyricsSource,
++        providedRomaji: String? = null
++    ) {
++        val key = canonicalSongKey(song)
++        val existingOffset = getLyricsOffset(song)
++        val rawForRomaji = syncedLyrics?.takeIf { it.isNotBlank() } ?: plainLyrics.orEmpty()
++        val romaji = providedRomaji?.takeIf { it.isNotBlank() } ?: when {
++            syncedLyrics != null && RomajiConverter.needsTransliteration(syncedLyrics) ->
++                RomajiConverter.transliterateLrc(syncedLyrics)
++            plainLyrics != null && RomajiConverter.needsTransliteration(plainLyrics) ->
++                RomajiConverter.transliterate(plainLyrics)
++            rawForRomaji.isNotBlank() && RomajiConverter.needsTransliteration(rawForRomaji) ->
++                RomajiConverter.transliterate(rawForRomaji)
++            else -> null
++        }
++
++        // Remove any legacy keys before saving under canonical key
++        legacyKeys(song).filter { it != key }.forEach { cachedLyricsDao.delete(it) }
++
++        cachedLyricsDao.upsert(
++            CachedLyricsEntity(
++                songKey = key,
++                syncedLyrics = syncedLyrics,
++                plainLyrics = plainLyrics,
++                romajiLyrics = romaji,
++                translationLyrics = translationLyrics,
++                source = "$MANUAL_SOURCE_PREFIX${library.name.lowercase(Locale.ROOT)}",
++                fetchedAt = System.currentTimeMillis(),
++                offsetMs = existingOffset,
++                isManualSelection = true
++            )
++        )
++    }
++
++    private suspend fun evictStaleCacheOnce() {
++        if (evictedThisSession) return
++        evictedThisSession = true
++        runCatching {
++            cachedLyricsDao.evictNonManualOlderThan(System.currentTimeMillis() - CACHE_TTL_MS)
++        }
++    }
++
++    private suspend fun tryManualSelection(song: Song, canonicalKey: String): LyricsResult? {
++        val direct = cachedLyricsDao.get(canonicalKey)
++        if (direct != null && (direct.isManualSelection || direct.source.startsWith("manual"))) {
++            return entityToResult(direct, decodeManualSource(direct.source))
++        }
++
++        // One-time transparent migration from legacy manual key
++        for (legKey in legacyKeys(song)) {
++            if (legKey == canonicalKey) continue
++            val legacy = cachedLyricsDao.get(legKey)
++            if (legacy != null && (legacy.isManualSelection || legacy.source.startsWith("manual"))) {
++                val migrated = legacy.copy(songKey = canonicalKey, isManualSelection = true)
++                cachedLyricsDao.upsert(migrated)
++                cachedLyricsDao.delete(legKey)
++                return entityToResult(migrated, decodeManualSource(migrated.source))
++            }
++        }
++        return null
++    }
++
++    private suspend fun tryCachedAutomatic(canonicalKey: String): LyricsResult? {
++        val cached = cachedLyricsDao.get(canonicalKey) ?: return null
++        if (cached.isManualSelection || cached.source.startsWith("manual")) {
++            return entityToResult(cached, decodeManualSource(cached.source))
++        }
++        if (System.currentTimeMillis() - cached.fetchedAt > CACHE_TTL_MS) {
++            cachedLyricsDao.delete(canonicalKey)
++            return null
++        }
++        return entityToResult(cached, decodeAutomaticSource(cached.source))
++    }
++
++    private suspend fun cacheAutomaticResult(canonicalKey: String, result: LyricsResult, sourceName: String) {
++        val existing = cachedLyricsDao.get(canonicalKey)
++        if (existing != null && (existing.isManualSelection || existing.source.startsWith("manual"))) {
++            return
++        }
++        val offset = existing?.offsetMs ?: 0L
++        when (result) {
++            is LyricsResult.Synced -> cachedLyricsDao.upsert(
++                CachedLyricsEntity(
++                    songKey = canonicalKey,
++                    syncedLyrics = result.lrcContent,
++                    plainLyrics = result.plainContent.takeIf { it.isNotBlank() },
++                    romajiLyrics = result.romajiLrc,
++                    translationLyrics = result.translationLrc,
++                    source = sourceName,
++                    fetchedAt = System.currentTimeMillis(),
++                    offsetMs = offset,
++                    isManualSelection = false
++                )
++            )
++            is LyricsResult.Plain -> cachedLyricsDao.upsert(
++                CachedLyricsEntity(
++                    songKey = canonicalKey,
++                    syncedLyrics = null,
++                    plainLyrics = result.text,
++                    romajiLyrics = result.romajiText,
++                    translationLyrics = result.translationText,
++                    source = sourceName,
++                    fetchedAt = System.currentTimeMillis(),
++                    offsetMs = offset,
++                    isManualSelection = false
++                )
++            )
++            LyricsResult.None -> Unit
++        }
++    }
++
++    private fun entityToResult(entity: CachedLyricsEntity, source: LyricsSource): LyricsResult? {
++        return buildResult(
++            syncedLyrics = entity.syncedLyrics,
++            plainLyrics = entity.plainLyrics,
++            translationLyrics = entity.translationLyrics,
++            source = source,
++            cachedRomaji = entity.romajiLyrics
++        )
++    }
++
++    private fun buildResult(
++        syncedLyrics: String?,
++        plainLyrics: String?,
++        translationLyrics: String?,
++        source: LyricsSource,
++        cachedRomaji: String? = null
++    ): LyricsResult {
++        if (!syncedLyrics.isNullOrBlank()) {
++            val lines = LrcParser.parse(syncedLyrics)
++            if (!lines.isNullOrEmpty()) {
++                val romajiLines = cachedRomaji?.let { LrcParser.parse(it) }
++                val translationLines = translationLyrics?.let { LrcParser.parse(it) }
++                return LyricsResult.Synced(
++                    lines = lines,
++                    source = source,
++                    rawLrc = syncedLyrics,
++                    plainText = plainLyrics.orEmpty(),
++                    romajiLrc = cachedRomaji,
++                    romajiLines = romajiLines,
++                    translationLrc = translationLyrics,
++                    translationLines = translationLines
++                )
++            }
++        }
++        if (!plainLyrics.isNullOrBlank()) {
++            return LyricsResult.Plain(
++                text = plainLyrics,
++                source = source,
++                romajiText = cachedRomaji,
++                translationText = translationLyrics
++            )
++        }
++        return LyricsResult.None
++    }
++
++    private fun decodeManualSource(stored: String): LyricsSource {
++        return when (stored.removePrefix(MANUAL_SOURCE_PREFIX)) {
++            "lrclib" -> LyricsSource.LRCLIB
++            "netease" -> LyricsSource.NETEASE
++            "navidrome" -> LyricsSource.NAVIDROME
++            else -> LyricsSource.MANUAL
++        }
++    }
++
++    private fun decodeAutomaticSource(stored: String): LyricsSource {
++        return when (stored.lowercase(Locale.ROOT)) {
++            "lrclib" -> LyricsSource.LRCLIB
++            "netease" -> LyricsSource.NETEASE
++            "navidrome" -> LyricsSource.NAVIDROME
++            else -> LyricsSource.CACHE
++        }
++    }
++
++    private fun tryLocalLrc(song: Song): LyricsResult? {
++        return try {
++            val file = LyricUtil.getSyncedLyricsFile(song) ?: return null
++            if (!file.exists()) return null
++            val content = LyricUtil.getStringFromLrc(file)
++            if (content.isBlank()) return null
++            val lines = LrcParser.parse(content)
++            if (!lines.isNullOrEmpty()) {
++                LyricsResult.Synced(lines, LyricsSource.LOCAL_LRC, content)
++            } else {
++                LyricsResult.Plain(content.trim(), LyricsSource.LOCAL_LRC)
++            }
++        } catch (e: Exception) {
++            Log.w(TAG, "Failed reading local .lrc file", e)
++            null
++        }
++    }
++
++    private fun tryEmbeddedSynced(song: Song): LyricsResult? {
++        return try {
++            if (song.data.isBlank()) return null
++            val embedded = LyricUtil.getEmbeddedSyncedLyrics(song.data) ?: return null
++            if (embedded.isBlank()) return null
++            val lines = LrcParser.parse(embedded)
++            if (!lines.isNullOrEmpty()) {
++                LyricsResult.Synced(lines, LyricsSource.EMBEDDED, embedded)
++            } else {
++                null
++            }
++        } catch (e: Exception) {
++            Log.w(TAG, "Failed reading embedded synced lyrics", e)
++            null
++        }
++    }
++
++    private fun tryEmbeddedPlain(song: Song): LyricsResult? {
++        return try {
++            val file = File(song.data)
++            if (!file.exists() || !file.isFile) return null
++            val lyrics = AudioFileIO.read(file).tagOrCreateDefault?.getFirst(FieldKey.LYRICS)
++            if (!lyrics.isNullOrBlank()) {
++                LyricsResult.Plain(lyrics.trim(), LyricsSource.EMBEDDED)
++            } else {
++                null
++            }
++        } catch (e: Exception) {
++            Log.w(TAG, "Failed reading embedded plain lyrics", e)
++            null
++        }
++    }
++
++    private suspend fun tryNavidrome(song: Song): LyricsResult {
++        val candidate = fetchNavidromeCandidate(song) ?: return LyricsResult.None
++        return buildResult(candidate.syncedLyrics, candidate.plainLyrics, null, LyricsSource.NAVIDROME)
++    }
++
++    private suspend fun fetchNavidromeCandidate(song: Song): LyricsCandidate? {
++        val subId = SubsonicMapper.toSubsonicId(song.id) ?: return null
++        return try {
++            val api = SubsonicClientFactory.getApi() ?: return null
++            val wrapper = api.getLyricsBySongId(subId)
++            if (!wrapper.response.isOk) return null
++            val structured = wrapper.response.lyricsList?.structuredLyrics ?: return null
++            if (structured.isEmpty()) return null
++
++            val best = structured.maxByOrNull { it.synced } ?: return null
++            val lines = best.line ?: return null
++            if (lines.isEmpty()) return null
++
++            if (best.synced) {
++                val timedLines = lines.mapNotNull { line ->
++                    val startMs = line.start ?: return@mapNotNull null
++                    TimedLine(startMs, line.value.orEmpty())
++                }.sortedBy { it.timeMs }
++                if (timedLines.isNotEmpty()) {
++                    val rawLrc = LrcParser.toLrc(timedLines)
++                    val plain = timedLines.joinToString("\n") { it.text }
++                    return LyricsCandidate(
++                        library = LyricsSource.NAVIDROME,
++                        title = song.title,
++                        artist = song.artistName,
++                        album = song.albumName,
++                        durationSec = (song.duration / 1000L).toInt(),
++                        syncedLyrics = rawLrc,
++                        plainLyrics = plain,
++                        score = 200
++                    )
++                }
++            }
++
++            val text = lines.joinToString("\n") { it.value.orEmpty() }.trim()
++            if (text.isBlank()) return null
++            LyricsCandidate(
++                library = LyricsSource.NAVIDROME,
++                title = song.title,
++                artist = song.artistName,
++                album = song.albumName,
++                durationSec = (song.duration / 1000L).toInt(),
++                plainLyrics = text,
++                score = 120
++            )
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Exception) {
++            Log.w(TAG, "Navidrome lyrics fetch failed for subId=$subId", e)
++            null
++        }
++    }
++
++    private suspend fun tryLrclib(song: Song): LyricsResult? {
++        val cTitle = cleanTitle(song.title)
++        val cArtist = cleanArtist(song.artistName)
++        if (cTitle.isBlank()) return null
++
++        val durationSec = if (song.duration > 0) (song.duration / 1000).toInt() else null
++
++        // Fast exact match if artist is known
++        if (cArtist.isNotBlank()) {
++            try {
++                val exact = lrclibService.getLyrics(
++                    trackName = cTitle,
++                    artistName = cArtist,
++                    albumName = song.albumName.takeIf { !it.isNullOrBlank() },
++                    duration = durationSec
++                )
++                if (!exact.instrumental && (!exact.syncedLyrics.isNullOrBlank() || !exact.plainLyrics.isNullOrBlank())) {
++                    val candidate = toLrclibCandidate(exact, song)
++                    if (isStrongAutoMatch(candidate, song, AUTO_SCORE_THRESHOLD_LRCLIB)) {
++                        return buildResult(candidate.syncedLyrics, candidate.plainLyrics, null, LyricsSource.LRCLIB)
++                    }
++                }
++            } catch (e: CancellationException) {
++                throw e
++            } catch (_: Exception) {
++                // 404 or network issue -> fall through to search
++            }
++        }
++
++        val query = if (cArtist.isNotBlank()) "$cTitle $cArtist" else cTitle
++        val candidates = searchLrclibCandidates(query, song)
++        val best = candidates.firstOrNull { isStrongAutoMatch(it, song, AUTO_SCORE_THRESHOLD_LRCLIB) }
++            ?: return null
++        return buildResult(best.syncedLyrics, best.plainLyrics, null, LyricsSource.LRCLIB)
++    }
++
++    private suspend fun tryNetease(song: Song): LyricsResult? {
++        val cTitle = cleanTitle(song.title)
++        val cArtist = cleanArtist(song.artistName)
++        if (cTitle.isBlank()) return null
++
++        val query = if (cArtist.isNotBlank()) "$cTitle $cArtist" else cTitle
++        val candidates = searchNeteaseCandidates(query, song)
++        val best = candidates.firstOrNull { isStrongAutoMatch(it, song, AUTO_SCORE_THRESHOLD_NETEASE) }
++            ?: return null
++        return buildResult(
++            syncedLyrics = best.syncedLyrics,
++            plainLyrics = best.plainLyrics,
++            translationLyrics = best.translationLyrics,
++            source = LyricsSource.NETEASE,
++            cachedRomaji = best.romajiLyrics
++        )
++    }
++
++    private fun isStrongAutoMatch(candidate: LyricsCandidate, song: Song, threshold: Int): Boolean {
++        if (candidate.score < threshold) return false
++        if (!LyricsUtils.isTitleMatch(candidate.title, song.title)) return false
++        val hasTargetArtist = !LyricsUtils.isUnknownArtist(song.artistName)
++        if (hasTargetArtist && !LyricsUtils.isArtistMatch(candidate.artist, song.artistName)) {
++            return false
++        }
++        return !candidate.syncedLyrics.isNullOrBlank() || !candidate.plainLyrics.isNullOrBlank()
++    }
++
++    private suspend fun searchLrclibCandidates(query: String, song: Song): List<LyricsCandidate> {
++        return try {
++            val responses = lrclibService.searchLyrics(query = query)
++            responses
++                .filter { !it.instrumental && (!it.syncedLyrics.isNullOrBlank() || !it.plainLyrics.isNullOrBlank()) }
++                .map { toLrclibCandidate(it, song) }
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Exception) {
++            Log.w(TAG, "LRCLIB search failed for query=$query", e)
++            emptyList()
++        }
++    }
++
++    private fun toLrclibCandidate(resp: LrclibResponse, song: Song): LyricsCandidate {
++        val title = resp.trackName.orEmpty()
++        val artist = resp.artistName.orEmpty()
++        val durationSec = resp.duration?.toInt() ?: 0
++        val score = LyricsScorer.score(
++            LyricsScorer.ScoreInput(
++                library = "LRCLIB",
++                trackName = title,
++                artistName = artist,
++                albumName = resp.albumName,
++                durationSec = durationSec,
++                syncedLyrics = resp.syncedLyrics,
++                plainLyrics = resp.plainLyrics
++            ),
++            song
++        )
++        return LyricsCandidate(
++            library = LyricsSource.LRCLIB,
++            title = title,
++            artist = artist,
++            album = resp.albumName,
++            durationSec = durationSec,
++            syncedLyrics = resp.syncedLyrics,
++            plainLyrics = resp.plainLyrics,
++            score = score
++        )
++    }
++
++    private suspend fun searchNeteaseCandidates(query: String, song: Song): List<LyricsCandidate> {
++        return try {
++            val searchResp = neteaseService.searchSongs(query = query, limit = 10)
++            val rawSongs = searchResp.result?.songs.orEmpty()
++            if (rawSongs.isEmpty()) return emptyList()
++
++            // Collapse obvious deluxe/re-release track duplicates before hitting lyric detail endpoint
++            val distinctSongs = linkedMapOf<String, code.name.monkey.retromusic.network.NeteaseSong>()
++            for (item in rawSongs) {
++                val normTitle = LyricsUtils.normalizeForComparison(cleanTitle(item.name.orEmpty()))
++                val normArtist = LyricsUtils.normalizeForComparison(cleanArtist(item.artistName))
++                val bucketSec = ((item.dt ?: 0L) / 2000L)
++                val dedupeKey = "$normTitle|||$normArtist|||$bucketSec"
++                val existing = distinctSongs[dedupeKey]
++                if (existing == null || item.albumName.equals(song.albumName, ignoreCase = true)) {
++                    distinctSongs[dedupeKey] = item
++                }
++            }
++
++            // Rank preliminary metadata matches and fetch lyric bodies in parallel for top 8
++            val preliminary = distinctSongs.values.sortedByDescending { item ->
++                LyricsScorer.score(
++                    LyricsScorer.ScoreInput(
++                        library = "NetEase",
++                        trackName = item.name.orEmpty(),
++                        artistName = item.artistName,
++                        albumName = item.albumName,
++                        durationSec = ((item.dt ?: 0L) / 1000L).toInt(),
++                        plainLyrics = "placeholder"
++                    ),
++                    song
++                )
++            }.take(8)
++
++            coroutineScope {
++                preliminary.map { netSong ->
++                    async {
++                        val base = LyricsCandidate(
++                            library = LyricsSource.NETEASE,
++                            title = netSong.name.orEmpty(),
++                            artist = netSong.artistName,
++                            album = netSong.albumName.takeIf { it.isNotBlank() },
++                            durationSec = ((netSong.dt ?: 0L) / 1000L).toInt(),
++                            neteaseSongId = netSong.id
++                        )
++                        val fetched = fetchNeteaseCandidateLyrics(base) ?: return@async null
++                        val finalScore = LyricsScorer.score(
++                            LyricsScorer.ScoreInput(
++                                library = "NetEase",
++                                trackName = fetched.title,
++                                artistName = fetched.artist,
++                                albumName = fetched.album,
++                                durationSec = fetched.durationSec,
++                                syncedLyrics = fetched.syncedLyrics,
++                                plainLyrics = fetched.plainLyrics,
++                                translationLyrics = fetched.translationLyrics
++                            ),
++                            song
++                        )
++                        fetched.copy(score = finalScore)
++                    }
++                }.awaitAll().filterNotNull()
++            }
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Exception) {
++            Log.w(TAG, "NetEase search failed for query=$query", e)
++            emptyList()
++        }
++    }
++
++    private suspend fun fetchNeteaseCandidateLyrics(base: LyricsCandidate): LyricsCandidate? {
++        val songId = base.neteaseSongId ?: return null
++        return try {
++            val resp = neteaseService.getLyrics(songId)
++            val rawLrc = resp.lrc?.lyric?.trim()
++            if (rawLrc.isNullOrBlank()) return null
++            val romalrc = resp.romalrc?.lyric?.trim()?.takeIf { it.isNotBlank() }
++            val tlyric = resp.tlyric?.lyric?.trim()?.takeIf { it.isNotBlank() }
++
++            if (LrcParser.isLrc(rawLrc)) {
++                val lines = LrcParser.parse(rawLrc)
++                if (!lines.isNullOrEmpty()) {
++                    val plain = lines.joinToString("\n") { it.text }.takeIf { it.isNotBlank() }
++                    val syncedRomaji = romalrc?.takeIf { LyricsScorer.hasMeaningfulLines(it) }
++                    return base.copy(
++                        syncedLyrics = rawLrc,
++                        plainLyrics = plain,
++                        romajiLyrics = syncedRomaji,
++                        translationLyrics = tlyric
++                    )
++                }
++            }
++            base.copy(plainLyrics = rawLrc, romajiLyrics = romalrc, translationLyrics = tlyric)
++        } catch (e: CancellationException) {
++            throw e
++        } catch (_: Exception) {
++            null
++        }
++    }
++
++    private fun deduplicateAndRank(candidates: List<LyricsCandidate>): List<LyricsCandidate> {
++        return LyricsScorer.deduplicate(
++            items = candidates,
++            fingerprintSelector = { cand ->
++                val fp = LyricsScorer.contentFingerprint(cand.syncedLyrics, cand.plainLyrics)
++                if (fp.isNotEmpty()) fp
++                else "${cand.library.name}:${LyricsUtils.normalizeForComparison(cand.title)}:${LyricsUtils.normalizeForComparison(cand.artist)}:${cand.durationSec}"
++            },
++            scoreSelector = { it.score },
++            hasSyncedSelector = { it.hasSynced }
++        )
++    }
++}
+diff --git a/app/src/main/java/code/name/monkey/retromusic/util/PreferenceUtil.kt b/app/src/main/java/code/name/monkey/retromusic/util/PreferenceUtil.kt
+index 4ecab9610..24c14d0eb 100644
+--- a/app/src/main/java/code/name/monkey/retromusic/util/PreferenceUtil.kt
++++ b/app/src/main/java/code/name/monkey/retromusic/util/PreferenceUtil.kt
+@@ -62,6 +62,10 @@ import code.name.monkey.retromusic.LAST_USED_TAB
+ import code.name.monkey.retromusic.LIBRARY_CATEGORIES
+ import code.name.monkey.retromusic.LOCALE_AUTO_STORE_ENABLED
+ import code.name.monkey.retromusic.LOCK_SCREEN
++import code.name.monkey.retromusic.LYRICS_ENABLE_LRCLIB
++import code.name.monkey.retromusic.LYRICS_ENABLE_NAVIDROME
++import code.name.monkey.retromusic.LYRICS_ENABLE_NETEASE
++import code.name.monkey.retromusic.PREFER_ROMAJI_LYRICS
+ import code.name.monkey.retromusic.LYRICS_OPTIONS
+ import code.name.monkey.retromusic.LYRICS_TYPE
+ import code.name.monkey.retromusic.MANAGE_AUDIO_FOCUS
+@@ -442,7 +446,7 @@ object PreferenceUtil {
+     fun isAllowedToDownloadMetadata(context: Context): Boolean {
+         return when (autoDownloadImagesPolicy) {
+             "always" -> true
+-            "never" -> {
++            "only_wifi" -> {
+                 val connectivityManager = context.getSystemService<ConnectivityManager>()
+                 val network = connectivityManager?.activeNetwork
+                 val capabilities = connectivityManager?.getNetworkCapabilities(network)
+@@ -786,6 +790,44 @@ object PreferenceUtil {
+         get() = sharedPreferences.getBoolean(SHOW_LYRICS, false)
+         set(value) = sharedPreferences.edit { putBoolean(SHOW_LYRICS, value) }
+ 
++    var isLrclibEnabled: Boolean
++        get() = sharedPreferences.getBoolean(LYRICS_ENABLE_LRCLIB, true)
++        set(value) = sharedPreferences.edit { putBoolean(LYRICS_ENABLE_LRCLIB, value) }
++
++    var isNavidromeLyricsEnabled: Boolean
++        get() = sharedPreferences.getBoolean(LYRICS_ENABLE_NAVIDROME, true)
++        set(value) = sharedPreferences.edit { putBoolean(LYRICS_ENABLE_NAVIDROME, value) }
++
++    var isNeteaseLyricsEnabled: Boolean
++        get() = sharedPreferences.getBoolean(LYRICS_ENABLE_NETEASE, true)
++        set(value) = sharedPreferences.edit { putBoolean(LYRICS_ENABLE_NETEASE, value) }
++
++    var preferRomajiLyrics: Boolean
++        get() = sharedPreferences.getBoolean(PREFER_ROMAJI_LYRICS, true)
++        set(value) = sharedPreferences.edit { putBoolean(PREFER_ROMAJI_LYRICS, value) }
++
++    fun getLyricsOffset(songId: Long): Long =
++        sharedPreferences.getLong("lyrics_offset_$songId", 0L)
++
++    fun setLyricsOffset(songId: Long, offsetMs: Long) {
++        sharedPreferences.edit { putLong("lyrics_offset_$songId", offsetMs) }
++    }
++
++    fun getLyricsOffsetForKey(canonicalKey: String, legacySongId: Long): Long {
++        val keyPref = "lyrics_offset_key_$canonicalKey"
++        if (sharedPreferences.contains(keyPref)) {
++            return sharedPreferences.getLong(keyPref, 0L)
++        }
++        return getLyricsOffset(legacySongId)
++    }
++
++    fun setLyricsOffsetForKey(canonicalKey: String, legacySongId: Long, offsetMs: Long) {
++        sharedPreferences.edit {
++            putLong("lyrics_offset_key_$canonicalKey", offsetMs)
++            putLong("lyrics_offset_$legacySongId", offsetMs)
++        }
++    }
++
+     val rememberLastTab: Boolean
+         get() = sharedPreferences.getBoolean(REMEMBER_LAST_TAB, true)
+ 
+diff --git a/app/src/main/res/drawable/ic_timer.xml b/app/src/main/res/drawable/ic_timer.xml
+new file mode 100644
+index 000000000..da287fb5b
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_timer.xml
+@@ -0,0 +1,10 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++  <path
++      android:fillColor="@android:color/white"
++      android:pathData="M15,1H9v2h6V1zm-4,13h2V8h-2v6zm8.03,-6.61l1.42,-1.42c-0.43,-0.51 -0.9,-0.99 -1.41,-1.41l-1.42,1.42C16.07,4.74 14.12,4 12,4c-4.97,0 -9,4.03 -9,9s4.02,9 9,9 9,-4.03 9,-9c0,-2.12 -0.74,-4.07 -1.97,-5.61zM12,20c-3.87,0 -7,-3.13 -7,-7s3.13,-7 7,-7 7,3.13 7,7 -3.13,7 -7,7z"/>
++</vector>
+diff --git a/app/src/main/res/layout/dialog_lyrics_offset.xml b/app/src/main/res/layout/dialog_lyrics_offset.xml
+new file mode 100644
+index 000000000..1538bfb42
+--- /dev/null
++++ b/app/src/main/res/layout/dialog_lyrics_offset.xml
+@@ -0,0 +1,118 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:paddingStart="24dp"
++    android:paddingTop="16dp"
++    android:paddingEnd="24dp"
++    android:paddingBottom="8dp">
++
++    <com.google.android.material.textfield.TextInputLayout
++        android:id="@+id/offsetInputLayout"
++        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:hint="@string/dialog_offset_title"
++        app:suffixText="ms">
++
++        <com.google.android.material.textfield.TextInputEditText
++            android:id="@+id/offsetEditText"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:gravity="center"
++            android:inputType="numberSigned"
++            android:selectAllOnFocus="true"
++            android:textSize="20sp" />
++    </com.google.android.material.textfield.TextInputLayout>
++
++    <com.google.android.material.slider.Slider
++        android:id="@+id/offsetSlider"
++        style="@style/Widget.Retro.Slider"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        android:stepSize="50"
++        android:valueFrom="-5000"
++        android:valueTo="5000"
++        app:labelBehavior="gone" />
++
++    <RelativeLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="-4dp"
++        android:paddingStart="12dp"
++        android:paddingEnd="12dp">
++
++        <TextView
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_alignParentStart="true"
++            android:text="@string/offset_earlier"
++            android:textColor="?android:attr/textColorSecondary"
++            android:textSize="11sp" />
++
++        <TextView
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_alignParentEnd="true"
++            android:text="@string/offset_later"
++            android:textColor="?android:attr/textColorSecondary"
++            android:textSize="11sp" />
++    </RelativeLayout>
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="8dp"
++        android:gravity="center"
++        android:orientation="horizontal">
++
++        <com.google.android.material.button.MaterialButton
++            android:id="@+id/btnMinus500"
++            style="@style/Widget.MaterialComponents.Button.TextButton"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="-500"
++            android:textSize="12sp" />
++
++        <com.google.android.material.button.MaterialButton
++            android:id="@+id/btnMinus100"
++            style="@style/Widget.MaterialComponents.Button.TextButton"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="-100"
++            android:textSize="12sp" />
++
++        <com.google.android.material.button.MaterialButton
++            android:id="@+id/btnReset"
++            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1.2"
++            android:text="@string/offset_reset"
++            android:textSize="12sp" />
++
++        <com.google.android.material.button.MaterialButton
++            android:id="@+id/btnPlus100"
++            style="@style/Widget.MaterialComponents.Button.TextButton"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="+100"
++            android:textSize="12sp" />
++
++        <com.google.android.material.button.MaterialButton
++            android:id="@+id/btnPlus500"
++            style="@style/Widget.MaterialComponents.Button.TextButton"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="+500"
++            android:textSize="12sp" />
++    </LinearLayout>
++
++</LinearLayout>
+diff --git a/app/src/main/res/layout/fragment_player_album_cover.xml b/app/src/main/res/layout/fragment_player_album_cover.xml
+index 761120825..2b9915910 100644
+--- a/app/src/main/res/layout/fragment_player_album_cover.xml
++++ b/app/src/main/res/layout/fragment_player_album_cover.xml
+@@ -42,5 +42,23 @@
+             app:lrcTextSize="32sp"
+             app:lrcTimelineColor="@color/transparent"
+             tools:visibility="visible" />
++
++        <androidx.core.widget.NestedScrollView
++            android:id="@+id/plainLyricsScroll"
++            android:layout_width="match_parent"
++            android:layout_height="match_parent"
++            android:fillViewport="true"
++            android:padding="24dp"
++            android:visibility="gone">
++
++            <com.google.android.material.textview.MaterialTextView
++                android:id="@+id/plainLyricsView"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:gravity="center"
++                android:lineSpacingExtra="8dp"
++                android:textAppearance="?textAppearanceHeadline6"
++                android:textColor="?android:attr/textColorPrimary" />
++        </androidx.core.widget.NestedScrollView>
+     </com.bosphere.fadingedgelayout.FadingEdgeLayout>
+ </FrameLayout>
+\ No newline at end of file
+diff --git a/app/src/main/res/menu/menu_lyrics.xml b/app/src/main/res/menu/menu_lyrics.xml
+index 116075329..05f1adaa5 100644
+--- a/app/src/main/res/menu/menu_lyrics.xml
++++ b/app/src/main/res/menu/menu_lyrics.xml
+@@ -2,8 +2,23 @@
+ <menu xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:app="http://schemas.android.com/apk/res-auto">
+     <item
+-        android:id="@+id/action_search"
+-        android:icon="@drawable/ic_search"
+-        android:title="@string/action_search"
++        android:id="@+id/action_toggle_synced"
++        android:icon="@drawable/ic_lyrics_outline"
++        android:title="@string/action_toggle_synced_lyrics"
++        app:showAsAction="always" />
++    <item
++        android:id="@+id/action_adjust_offset"
++        android:icon="@drawable/ic_timer"
++        android:title="@string/action_lyrics_offset"
+         app:showAsAction="always" />
++    <item
++        android:id="@+id/action_toggle_romaji"
++        android:icon="@drawable/ic_language"
++        android:title="@string/action_toggle_romaji"
++        app:showAsAction="always" />
++    <item
++        android:id="@+id/action_search_online"
++        android:icon="@drawable/ic_search"
++        android:title="@string/action_search_online_lyrics"
++        app:showAsAction="ifRoom" />
+ </menu>
+\ No newline at end of file
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 5de7a0fd8..de4997b15 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="UTF-8" standalone="no"?>
+ <resources>
+     <string name="about_album_label">About %s</string>
+-    <string name="about_settings_summary">Team, social links</string>
++    <string name="about_settings_summary">Version, changelog, licenses</string>
+     <string name="accent_color">Accent color</string>
+     <string name="accent_color_desc">The theme accent color, defaults to purple</string>
+     <string name="action_about">About</string>
+@@ -360,6 +360,48 @@
+     <string name="pref_title_lock_screen">Fullscreen controls</string>
+     <string name="pref_title_lyrics_screen_on">Keep screen on when showing lyrics</string>
+     <string name="pref_title_lyrics_type">Lyrics type</string>
++    <string name="pref_title_lyrics_enable_lrclib">Online lyrics (lrclib.net)</string>
++    <string name="pref_summary_lyrics_enable_lrclib">Fetch synced and unsynced lyrics from lrclib.net</string>
++    <string name="pref_title_lyrics_enable_navidrome">Navidrome lyrics</string>
++    <string name="pref_summary_lyrics_enable_navidrome">Fetch lyrics from Navidrome server for streaming songs</string>
++    <string name="action_toggle_synced_lyrics">Toggle Synced/Unsynced</string>
++    <string name="action_lyrics_offset">Adjust sync offset</string>
++    <string name="action_search_online_lyrics">Search or paste lyrics</string>
++    <string name="dialog_offset_title">Sync Offset</string>
++    <string name="dialog_offset_format">Offset: %1$d ms</string>
++    <string name="dialog_search_lyrics_title">Search Lyrics</string>
++    <string name="dialog_paste_url_title">Paste Lyrics or URL</string>
++    <string name="dialog_paste_url_hint">Paste direct URL, lrclib link, or lyrics text</string>
++    <string name="dialog_no_results">No lyrics found</string>
++    <string name="lyrics_mode_synced">Synced</string>
++    <string name="lyrics_mode_plain">Plain</string>
++    <string name="offset_custom">Custom offset...</string>
++    <string name="offset_reset">0 ms</string>
++    <string name="offset_earlier">Earlier (-)</string>
++    <string name="offset_later">Later (+)</string>
++    <string name="action_search_all_libraries">Search all supported libraries</string>
++    <string name="action_search_lrclib">Search LRCLIB</string>
++    <string name="action_paste_lyrics_or_url">Paste URL or lyrics</string>
++    <string name="action_reset_auto_lyrics">Reset to automatic lyrics</string>
++    <string name="no_synced_lyrics">No synced lyrics available for this song</string>
++    <string name="lyrics_updated">Lyrics updated</string>
++    <string name="lyrics_reset_success">Reset to automatic lyrics</string>
++    <string name="dialog_searching_lyrics">Searching lyrics...</string>
++    <string name="lyrics_search_query_hint">Song title or artist</string>
++    <string name="mode_synced_toast">Switched to synced lyrics</string>
++    <string name="mode_plain_toast">Switched to plain lyrics</string>
++    <string name="offset_synced_only">Offset is only applicable to synced lyrics</string>
++    <string name="action_toggle_romaji">Romaji / Translation</string>
++    <string name="action_toggle_language">Toggle lyrics language</string>
++    <string name="native_mode_enabled">Showing original lyrics</string>
++    <string name="romaji_mode_enabled">Showing Romaji lyrics</string>
++    <string name="romaji_mode_disabled">Showing original lyrics</string>
++    <string name="translation_mode_enabled">Showing translated lyrics</string>
++    <string name="action_search_netease">Search NetEase</string>
++    <string name="pref_title_prefer_romaji">Prefer Romaji lyrics</string>
++    <string name="pref_summary_prefer_romaji">Automatically show Hepburn Romaji for Japanese lyrics when available</string>
++    <string name="pref_title_lyrics_enable_netease">NetEase Cloud Music lyrics</string>
++    <string name="pref_summary_lyrics_enable_netease">Fetch synced native and Romaji lyrics from NetEase</string>
+     <string name="pref_title_manage_audio_focus">Always play</string>
+     <string name="pref_title_now_playing_screen_appearance">Now playing theme</string>
+     <string name="pref_title_open_source_licences">Open source licences</string>
+diff --git a/app/src/main/res/xml/pref_now_playing_screen.xml b/app/src/main/res/xml/pref_now_playing_screen.xml
+index 63f4e7403..7a5c9fd51 100644
+--- a/app/src/main/res/xml/pref_now_playing_screen.xml
++++ b/app/src/main/res/xml/pref_now_playing_screen.xml
+@@ -36,6 +36,34 @@
+         android:summary="@string/pref_keep_screen_on_summary"
+         android:title="@string/pref_title_lyrics_screen_on" />
+ 
++    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
++        android:defaultValue="true"
++        android:key="lyrics_enable_lrclib"
++        android:layout="@layout/list_item_view_switch"
++        android:summary="@string/pref_summary_lyrics_enable_lrclib"
++        android:title="@string/pref_title_lyrics_enable_lrclib" />
++
++    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
++        android:defaultValue="true"
++        android:key="lyrics_enable_netease"
++        android:layout="@layout/list_item_view_switch"
++        android:summary="@string/pref_summary_lyrics_enable_netease"
++        android:title="@string/pref_title_lyrics_enable_netease" />
++
++    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
++        android:defaultValue="true"
++        android:key="prefer_romaji_lyrics"
++        android:layout="@layout/list_item_view_switch"
++        android:summary="@string/pref_summary_prefer_romaji"
++        android:title="@string/pref_title_prefer_romaji" />
++
++    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
++        android:defaultValue="true"
++        android:key="lyrics_enable_navidrome"
++        android:layout="@layout/list_item_view_switch"
++        android:summary="@string/pref_summary_lyrics_enable_navidrome"
++        android:title="@string/pref_title_lyrics_enable_navidrome" />
++
+     <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
+         android:defaultValue="false"
+         android:key="circle_play_button"
+diff --git a/app/src/test/java/code/name/monkey/retromusic/lyrics/LyricsScorerTest.kt b/app/src/test/java/code/name/monkey/retromusic/lyrics/LyricsScorerTest.kt
+new file mode 100644
+index 000000000..6c728f60d
+--- /dev/null
++++ b/app/src/test/java/code/name/monkey/retromusic/lyrics/LyricsScorerTest.kt
+@@ -0,0 +1,69 @@
++package code.name.monkey.retromusic.lyrics
++
++import code.name.monkey.retromusic.model.Song
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class LyricsScorerTest {
++
++    private fun testSong(
++        title: String = "夜に駆ける",
++        artist: String = "YOASOBI",
++        album: String = "THE BOOK",
++        durationMs: Long = 261_000L
++    ): Song = Song(
++        id = 1L,
++        title = title,
++        trackNumber = 1,
++        year = 2021,
++        duration = durationMs,
++        data = "/storage/emulated/0/Music/yoru.flac",
++        dateModified = 0L,
++        albumId = 1L,
++        albumName = album,
++        artistId = 1L,
++        artistName = artist,
++        composer = null,
++        albumArtist = artist
++    )
++
++    @Test
++    fun `artist match rejects unsafe partial substrings and unknown artists`() {
++        assertFalse(LyricsUtils.isArtistMatch("Ken", "Kendrick Lamar"))
++        assertFalse(LyricsUtils.isArtistMatch("Eve", "Steven Wilson"))
++        assertFalse(LyricsUtils.isArtistMatch("<unknown>", "YOASOBI"))
++        assertTrue(LyricsUtils.isArtistMatch("YOASOBI, Ayase", "YOASOBI"))
++    }
++
++    @Test
++    fun `title match avoids merging distinct part subtitles while cleaning version noise`() {
++        assertFalse(LyricsUtils.isTitleMatch("Overture - Part 1 - Finale", "Overture - Part 1 - Intro"))
++        assertTrue(LyricsUtils.isTitleMatch("Idol (TV Size)", "Idol"))
++        assertTrue(LyricsUtils.isTitleMatch("Yoru ni Kakeru", "夜に駆ける"))
++    }
++
++    @Test
++    fun `deduplicate collapses identical deluxe and standard album entries keeping synced match`() {
++        val song = testSong()
++        val syncedLrc = "[00:10.00]沈むように溶けてゆくように\n[00:15.00]二人だけの空が広がる夜に"
++        val plain = "沈むように溶けてゆくように\n二人だけの空が広がる夜に"
++
++        val items = listOf(
++            LyricsScorer.ScoreInput("lrclib", "夜に駆ける", "YOASOBI", "Greatest Hits", 261, null, plain),
++            LyricsScorer.ScoreInput("lrclib", "夜に駆ける", "YOASOBI", "THE BOOK", 261, syncedLrc, plain),
++            LyricsScorer.ScoreInput("netease", "夜に駆ける", "YOASOBI", "THE BOOK", 261, syncedLrc, plain)
++        ).map { it to LyricsScorer.score(it, song) }
++
++        val deduped = LyricsScorer.deduplicate(
++            items = items,
++            fingerprintSelector = { (input, _) -> LyricsScorer.contentFingerprint(input.syncedLyrics, input.plainLyrics) },
++            scoreSelector = { (_, score) -> score },
++            hasSyncedSelector = { (input, _) -> LyricsScorer.hasMeaningfulLines(input.syncedLyrics) }
++        )
++
++        assertEquals(1, deduped.size)
++        assertTrue(LyricsScorer.hasMeaningfulLines(deduped.first().first.syncedLyrics))
++    }
++}
+diff --git a/app/src/test/java/code/name/monkey/retromusic/lyrics/RomajiConverterTest.kt b/app/src/test/java/code/name/monkey/retromusic/lyrics/RomajiConverterTest.kt
+new file mode 100644
+index 000000000..f115c99c5
+--- /dev/null
++++ b/app/src/test/java/code/name/monkey/retromusic/lyrics/RomajiConverterTest.kt
+@@ -0,0 +1,47 @@
++package code.name.monkey.retromusic.lyrics
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class RomajiConverterTest {
++
++    @Test
++    fun `detects Japanese lyrics and ignores pure Latin or long pure-Hanzi`() {
++        assertTrue(RomajiConverter.needsTransliteration("夜に駆ける"))
++        assertTrue(RomajiConverter.needsTransliteration("カタカナ"))
++        assertTrue(RomajiConverter.needsTransliteration("紅蓮華"))
++        assertFalse(RomajiConverter.needsTransliteration("Hello World"))
++        assertFalse(RomajiConverter.needsTransliteration("这是一首非常长的纯中文歌曲歌词没有任何日文假名出现在其中"))
++    }
++
++    @Test
++    fun `converts kanji, kana, particles, and sokuon using Kuromoji and WanaKana`() {
++        val result = RomajiConverter.transliterate("夜に駆ける")
++        assertEquals("yoru ni kakeru", result)
++
++        val particles = RomajiConverter.transliterate("君はここへ来て")
++        assertTrue(particles.contains("kimi wa"))
++        assertTrue(particles.contains("koko e"))
++        assertTrue(particles.contains("kite"))
++
++        val sokuon = RomajiConverter.transliterate("ちょっと待って")
++        assertEquals("chotto matte", sokuon)
++    }
++
++    @Test
++    fun `preserves mixed English words and LRC timestamps`() {
++        val lrc = """
++            [ar:YOASOBI]
++            [00:12.34]夜に駆ける
++            [00:15.00]Baby 今夜も
++        """.trimIndent()
++
++        val converted = RomajiConverter.transliterateLrc(lrc)
++        val lines = converted.lines()
++        assertEquals("[ar:YOASOBI]", lines[0])
++        assertEquals("[00:12.34]yoru ni kakeru", lines[1])
++        assertEquals("[00:15.00]Baby kon'ya mo", lines[2])
++    }
++}
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+index e83aeb3b5..d62114f73 100644
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -35,6 +35,8 @@ core_version = "1.16.0"
+ devTools_ksp_version = "2.1.21-2.0.1"
+ ben_manes_versoin = "0.46.0"
+ slidableactivity = "2.1.0"
++kuromoji = "0.9.0"
++wanakana = "1.1.1"
+ junit = "4.13.2"
+ 
+ 
+@@ -107,6 +109,8 @@ androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", versi
+ androidx-palette-ktx = { group = "androidx.palette", name = "palette-ktx", version = "1.0.0" }
+ androidx-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version = "1.6.1" }
+ androidx-media = { group = "androidx.media", name = "media", version = "1.7.0" }
++kuromoji-ipadic = { module = "com.atilika.kuromoji:kuromoji-ipadic", version.ref = "kuromoji" }
++wanakana-core = { module = "dev.esnault.wanakana:wanakana-core", version.ref = "wanakana" }
+ junit = { module = "junit:junit", version.ref = "junit" }
+ 
+ 
+-- 
+2.45.2.windows.1
+

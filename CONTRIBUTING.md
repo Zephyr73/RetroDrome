@@ -1,35 +1,26 @@
-# Contributing
+# Contributing to RetroDrome
 
-## Using the issue tracker
-The [issue tracker](https://github.com/RetroMusicPlayer/RetroMusicPlayer/issues) is the preferred channel for bug reports, feature requests and submitting pull requests, but please follow these rules:
+Contributions to RetroDrome should preserve its patch-first philosophy: keep the diff above upstream Retro Music Player clean, simple, and free of proprietary Google dependencies.
 
-* Please **do not** derail or troll issues. Keep the discussion on topic and respect the opinions of others.
+## Scope
 
-* Please **do not** post comments consisting solely of "+1" or "👍". Use [GitHub's "reactions" feature](https://github.com/blog/2119-add-reactions-to-pull-requests-issues-and-comments) instead.
+- Bug fixes for **upstream Retro Music Player core features** should normally be contributed upstream at [RetroMusicPlayer/RetroMusicPlayer](https://github.com/RetroMusicPlayer/RetroMusicPlayer) unless the fix belongs to RetroDrome's degoogling, Navidrome, lyrics/Romaji, or dual-credit patches.
+- Fork changes live in focused topic commits so `scripts/export-patches` produces clean, non-overlapping diffs in `patches/`.
 
-* Please **do not** write [enhancement]/[bug]/[feature request] or similar stuff in the title of issues, as there are labels for that purpose that will be added by devs or collaborators.
+## Guidelines
 
-## Bug reports
-A bug is a _demonstrable problem_. Good bug reports are extremely helpful, so thanks!
+1. **Pure F-Droid Only**: Never add Google Play Services, Chromecast/MediaRouter, Play Billing, Firebase, or analytics/telemetry SDKs.
+2. **Simplicity & Modularity**: Keep database, repository, and UI changes straightforward and localized to existing patterns (`MainModule`, `Repository`, `MusicCatalogSyncEngine`, `LyricsRepository`).
+3. **Do Not Hand-Edit `patches/`**: Always edit source files cleanly, run verification checks, and regenerate `patches/` via `./scripts/export-patches.ps1` or `./scripts/export-patches.sh`.
+4. **Update `version.properties` When Appropriate**: Bump `retrodromePatch` (or `retrodromeMinor`) only in `version.properties` when preparing a release.
 
-Guidelines for bug reports:
+## Pull Request Checklist
 
-* Use the GitHub issue search, check if the issue has already been reported both in the open issues and in the closed ones, if there are some missing details, add them in issue comments, without creating a new one
-* Check if the issue has been fixed — try to reproduce it using the latest available build
-* Isolate the problem — ideally create a reproducible scenario and a live example
-* Do not report multiple bugs in a single ticket, otherwise it will be confusing.
+Before opening a Pull Request targeting `dev`:
 
-A good bug report shouldn't leave others needing to chase you up for more information. Please try to be as detailed as possible in your report.
-
-
-## Feature requests
-Feature requests are welcome, please make sure to be as detailed as possible and use screenshots, videos, GIFs, to demonstrate it better, if possible.
-
-
-## Pull requests
-**Please ask first** before embarking on any significant pull request (e.g. implementing features, refactoring code), otherwise you risk spending a lot of time working on something that developers might not want to merge into the project. To avoid that, you can join the official [Telegram group](https://t.me/retromusicapp) or open an issue.
-
-## License
-By contributing your code, you agree to license your contribution under the [GNU General Public License](https://github.com/RetroMusicPlayer/RetroMusicPlayer/blob/master/LICENSE.md). 
-
-Please note we have a code of conduct, please follow it in all your interactions with the project.
+- [ ] `./gradlew testFdroidDebugUnitTest` passes
+- [ ] `./gradlew lint` passes without new errors
+- [ ] `./gradlew :app:assembleFdroidRelease` succeeds cleanly
+- [ ] `./scripts/export-patches.sh` (or `.ps1`) has been run and updated patches are committed
+- [ ] New user-facing strings are localized cleanly in `app/src/main/res/values/strings.xml`
+- [ ] Unrelated upstream formatting or files remain untouched
