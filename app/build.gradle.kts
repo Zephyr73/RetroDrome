@@ -174,6 +174,9 @@ dependencies {
     implementation(libs.tankery.circularSeekBar)
 
     implementation(libs.androidx.exoplayer)
+    implementation(libs.kuromoji.ipadic)
+    implementation(libs.wanakana.core)
+
     testImplementation(libs.junit)
 }
 

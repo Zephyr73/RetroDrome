@@ -35,6 +35,8 @@ core_version = "1.16.0"
 devTools_ksp_version = "2.1.21-2.0.1"
 ben_manes_versoin = "0.46.0"
 slidableactivity = "2.1.0"
+kuromoji = "0.9.0"
+wanakana = "1.1.1"
 junit = "4.13.2"
 
 
@@ -107,6 +109,8 @@ androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", versi
 androidx-palette-ktx = { group = "androidx.palette", name = "palette-ktx", version = "1.0.0" }
 androidx-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version = "1.6.1" }
 androidx-media = { group = "androidx.media", name = "media", version = "1.7.0" }
+kuromoji-ipadic = { module = "com.atilika.kuromoji:kuromoji-ipadic", version.ref = "kuromoji" }
+wanakana-core = { module = "dev.esnault.wanakana:wanakana-core", version.ref = "wanakana" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 

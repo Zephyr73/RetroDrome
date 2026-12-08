@@ -20,6 +20,9 @@ import code.name.monkey.retromusic.helper.MusicPlayerRemote
 import code.name.monkey.retromusic.helper.MusicProgressViewUpdateHelper
 import code.name.monkey.retromusic.model.lyrics.AbsSynchronizedLyrics
 import code.name.monkey.retromusic.model.lyrics.Lyrics
+import code.name.monkey.retromusic.fragments.lyrics.LyricsViewModel
+import code.name.monkey.retromusic.lyrics.LyricsResult
+import org.koin.androidx.viewmodel.ext.android.activityViewModel
 import code.name.monkey.retromusic.util.LyricUtil
 import code.name.monkey.retromusic.util.PreferenceUtil
 import code.name.monkey.retromusic.util.color.MediaNotificationProcessor
@@ -39,6 +42,8 @@ class CoverLyricsFragment : AbsMusicServiceFragment(R.layout.fragment_cover_lyri
     private val lyricsLine1: TextView get() = binding.playerLyricsLine1
     private val lyricsLine2: TextView get() = binding.playerLyricsLine2
 
+    private val lyricsViewModel: LyricsViewModel by activityViewModel()
+
     private var lyrics: Lyrics? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -56,6 +61,7 @@ class CoverLyricsFragment : AbsMusicServiceFragment(R.layout.fragment_cover_lyri
         binding.playerLyricsLine2.setOnClickListener {
             goToLyrics(requireActivity())
         }
+        setupLyricsObserver()
     }
 
     fun setColors(color: MediaNotificationProcessor) {
@@ -98,41 +104,64 @@ class CoverLyricsFragment : AbsMusicServiceFragment(R.layout.fragment_cover_lyri
 
     private fun updateLyrics() {
         lyrics = null
-        lifecycleScope.launch(Dispatchers.IO) {
-            val song = MusicPlayerRemote.currentSong
-            lyrics = try {
-                val lrcFile: File? = LyricUtil.getSyncedLyricsFile(song)
-                val data: String = LyricUtil.getStringFromLrc(lrcFile)
-                Lyrics.parse(song,
-                    data.ifEmpty {
-                        // Get Embedded Lyrics
-                        LyricUtil.getEmbeddedSyncedLyrics(song.data)
-                    }
-                )
-            } catch (err: FileNotFoundException) {
-                null
-            } catch (e: CannotReadException) {
-                null
+        lyricsViewModel.onSongChanged(MusicPlayerRemote.currentSong)
+    }
+
+    private fun setupLyricsObserver() {
+        lyricsViewModel.lyrics.observe(viewLifecycleOwner) { result ->
+        val song = MusicPlayerRemote.currentSong
+        when (result) {
+            is LyricsResult.Synced -> {
+                lyrics = Lyrics.parse(song, result.lrcContent)
+            }
+            is LyricsResult.Plain -> {
+                lyrics = Lyrics.parse(song, result.text)
+            }
+            else -> {
+                lyrics = null
+                hideLyricsLayout()
             }
         }
     }
+}
 
-    override fun onUpdateProgressViews(progress: Int, total: Int) {
-        if (_binding == null) return
+override fun onUpdateProgressViews(progress: Int, total: Int) {
+    if (_binding == null) return
 
-        if (!isLyricsLayoutVisible()) {
+    if (!isLyricsLayoutVisible()) {
+        hideLyricsLayout()
+        return
+    }
+
+    if (lyrics !is AbsSynchronizedLyrics) {
+        val plain = lyrics?.data
+        if (!plain.isNullOrBlank()) {
+            lyricsLayout.isVisible = true
+            lyricsLayout.alpha = 1f
+            val lines = plain.lines().filter { it.isNotBlank() }
+            val line1 = lines.getOrNull(0).orEmpty()
+            val line2 = lines.getOrNull(1).orEmpty()
+            if (lyricsLine1.text != line1 || lyricsLine2.text != line2) {
+                lyricsLine1.text = line1
+                lyricsLine1.isVisible = line1.isNotEmpty()
+                lyricsLine2.text = line2
+                lyricsLine2.isVisible = line2.isNotEmpty()
+            }
+        } else {
             hideLyricsLayout()
-            return
         }
+        return
+    }
+    val synchronizedLyrics = lyrics as AbsSynchronizedLyrics
 
-        if (lyrics !is AbsSynchronizedLyrics) return
-        val synchronizedLyrics = lyrics as AbsSynchronizedLyrics
-
-        lyricsLayout.isVisible = true
-        lyricsLayout.alpha = 1f
+    lyricsLayout.isVisible = true
+    lyricsLayout.alpha = 1f
 
         val oldLine = lyricsLine2.text.toString()
-        val line = synchronizedLyrics.getLine(progress)
+        val song = MusicPlayerRemote.currentSong
+        val offset = lyricsViewModel.getLyricsOffset(song)
+        val effectiveProgress = (progress - offset).coerceAtLeast(0L).toInt()
+        val line = synchronizedLyrics.getLine(effectiveProgress)
 
         if (oldLine != line || oldLine.isEmpty()) {
             lyricsLine1.text = oldLine
@@ -163,7 +192,7 @@ class CoverLyricsFragment : AbsMusicServiceFragment(R.layout.fragment_cover_lyri
     }
 
     private fun isLyricsLayoutVisible(): Boolean {
-        return lyrics != null && lyrics!!.isSynchronized && lyrics!!.isValid
+        return lyrics != null && lyrics!!.isValid
     }
 
     private fun hideLyricsLayout() {

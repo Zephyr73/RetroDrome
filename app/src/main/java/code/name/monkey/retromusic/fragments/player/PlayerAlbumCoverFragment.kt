@@ -44,6 +44,9 @@ import code.name.monkey.retromusic.fragments.base.goToLyrics
 import code.name.monkey.retromusic.helper.MusicPlayerRemote
 import code.name.monkey.retromusic.helper.MusicProgressViewUpdateHelper
 import code.name.monkey.retromusic.lyrics.CoverLrcView
+import code.name.monkey.retromusic.lyrics.LyricsResult
+import code.name.monkey.retromusic.fragments.lyrics.LyricsViewModel
+import org.koin.androidx.viewmodel.ext.android.activityViewModel
 import code.name.monkey.retromusic.model.lyrics.Lyrics
 import code.name.monkey.retromusic.transform.CarousalPagerTransformer
 import code.name.monkey.retromusic.transform.ParallaxPagerTransformer
@@ -76,6 +79,8 @@ class PlayerAlbumCoverFragment : AbsMusicServiceFragment(R.layout.fragment_playe
 
     private val lrcView: CoverLrcView get() = binding.lyricsView
 
+    private val lyricsViewModel: LyricsViewModel by activityViewModel()
+
     var lyrics: Lyrics? = null
 
     fun removeSlideEffect() {
@@ -89,28 +94,63 @@ class PlayerAlbumCoverFragment : AbsMusicServiceFragment(R.layout.fragment_playe
     }
 
     private fun updateLyrics() {
-        val song = MusicPlayerRemote.currentSong
-        lifecycleScope.launch(Dispatchers.IO) {
-            val lrcFile = LyricUtil.getSyncedLyricsFile(song)
-            if (lrcFile != null) {
-                binding.lyricsView.loadLrc(lrcFile)
-            } else {
-                val embeddedLyrics = LyricUtil.getEmbeddedSyncedLyrics(song.data)
-                if (embeddedLyrics != null) {
-                    binding.lyricsView.loadLrc(embeddedLyrics)
-                } else {
-                    withContext(Dispatchers.Main) {
-                        binding.lyricsView.reset()
-                        binding.lyricsView.setLabel(context?.getString(R.string.no_lyrics_found))
-                    }
+        lyricsViewModel.onSongChanged(MusicPlayerRemote.currentSong)
+    }
+
+    private fun setupLyricsObserver() {
+        lyricsViewModel.lyrics.observe(viewLifecycleOwner) { result ->
+            when (result) {
+                is LyricsResult.Synced -> {
+                    binding.lyricsView.loadLrc(result.lrcContent)
+                    binding.plainLyricsView.text = result.plainContent
+                    updateCoverLyricsVisibility(result)
+                }
+                is LyricsResult.Plain -> {
+                    binding.plainLyricsView.text = result.text
+                    binding.lyricsView.reset()
+                    updateCoverLyricsVisibility(result)
+                }
+                LyricsResult.None -> {
+                    binding.plainLyricsView.text = null
+                    binding.lyricsView.reset()
+                    binding.lyricsView.setLabel(context?.getString(R.string.no_lyrics_found))
+                    updateCoverLyricsVisibility(result)
                 }
             }
         }
 
+        lyricsViewModel.isPlainMode.observe(viewLifecycleOwner) {
+            updateCoverLyricsVisibility(lyricsViewModel.lyrics.value ?: LyricsResult.None)
+        }
+    }
+
+    private fun updateCoverLyricsVisibility(result: LyricsResult) {
+        if (!PreferenceUtil.showLyrics || PreferenceUtil.lyricsType != CoverLyricsType.REPLACE_COVER) {
+            binding.lyricsView.isVisible = false
+            binding.plainLyricsScroll.isVisible = false
+            return
+        }
+
+        val showPlain = result is LyricsResult.Plain ||
+                (result is LyricsResult.Synced && lyricsViewModel.isPlainMode.value == true)
+
+        if (showPlain && result !is LyricsResult.None) {
+            binding.lyricsView.isVisible = false
+            binding.plainLyricsScroll.isVisible = true
+            binding.plainLyricsScroll.alpha = 1f
+            binding.viewPager.alpha = 0f
+        } else {
+            binding.plainLyricsScroll.isVisible = false
+            binding.lyricsView.isVisible = true
+            binding.lyricsView.alpha = 1f
+            binding.viewPager.alpha = 0f
+        }
     }
 
     override fun onUpdateProgressViews(progress: Int, total: Int) {
-        binding.lyricsView.updateTime(progress.toLong())
+        val song = MusicPlayerRemote.currentSong
+        val offset = lyricsViewModel.getLyricsOffset(song)
+        binding.lyricsView.updateTime((progress.toLong() - offset).coerceAtLeast(0L))
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -120,6 +160,7 @@ class PlayerAlbumCoverFragment : AbsMusicServiceFragment(R.layout.fragment_playe
         setupViewPager()
         progressViewUpdateHelper = MusicProgressViewUpdateHelper(this, 500, 1000)
         maybeInitLyrics()
+        setupLyricsObserver()
         lrcView.apply {
             setDraggable(true) { time ->
                 MusicPlayerRemote.seekTo(time.toInt())
@@ -129,6 +170,12 @@ class PlayerAlbumCoverFragment : AbsMusicServiceFragment(R.layout.fragment_playe
             setOnClickListener {
                 goToLyrics(requireActivity())
             }
+        }
+        binding.plainLyricsScroll.setOnClickListener {
+            goToLyrics(requireActivity())
+        }
+        binding.plainLyricsView.setOnClickListener {
+            goToLyrics(requireActivity())
         }
     }
 
@@ -219,21 +266,36 @@ class PlayerAlbumCoverFragment : AbsMusicServiceFragment(R.layout.fragment_playe
     }
 
     private fun showLyrics(visible: Boolean) {
-        binding.coverLyrics.isVisible = false
-        binding.lyricsView.isVisible = false
-        binding.viewPager.isVisible = true
-        val lyrics: View = if (PreferenceUtil.lyricsType == CoverLyricsType.REPLACE_COVER) {
-            ObjectAnimator.ofFloat(viewPager, View.ALPHA, if (visible) 0F else 1F).start()
-            lrcView
+        if (!visible) {
+            ObjectAnimator.ofFloat(viewPager, View.ALPHA, 1F).start()
+            binding.lyricsView.isVisible = false
+            binding.plainLyricsScroll.isVisible = false
+            binding.coverLyrics.isVisible = false
+            return
+        }
+
+        val currentLyrics = lyricsViewModel.lyrics.value ?: LyricsResult.None
+        val showPlain = currentLyrics is LyricsResult.Plain ||
+                (currentLyrics is LyricsResult.Synced && lyricsViewModel.isPlainMode.value == true)
+
+        if (PreferenceUtil.lyricsType == CoverLyricsType.REPLACE_COVER) {
+            ObjectAnimator.ofFloat(viewPager, View.ALPHA, 0F).start()
+            binding.coverLyrics.isVisible = false
+            if (showPlain && currentLyrics !is LyricsResult.None) {
+                binding.lyricsView.isVisible = false
+                binding.plainLyricsScroll.isVisible = true
+                binding.plainLyricsScroll.alpha = 1f
+            } else {
+                binding.plainLyricsScroll.isVisible = false
+                binding.lyricsView.isVisible = true
+                binding.lyricsView.alpha = 1f
+            }
         } else {
             ObjectAnimator.ofFloat(viewPager, View.ALPHA, 1F).start()
-            binding.coverLyrics
-        }
-        ObjectAnimator.ofFloat(lyrics, View.ALPHA, if (visible) 1F else 0F).apply {
-            doOnEnd {
-                lyrics.isVisible = visible
-            }
-            start()
+            binding.lyricsView.isVisible = false
+            binding.plainLyricsScroll.isVisible = false
+            binding.coverLyrics.isVisible = true
+            binding.coverLyrics.alpha = 1f
         }
     }
 
@@ -296,16 +358,28 @@ class PlayerAlbumCoverFragment : AbsMusicServiceFragment(R.layout.fragment_playe
             surfaceColor().isColorLight
         )
 
-        when (PreferenceUtil.nowPlayingScreen) {
+        val textColor = when (PreferenceUtil.nowPlayingScreen) {
             Flat, Normal, Material -> if (PreferenceUtil.isAdaptiveColor) {
                 setLRCViewColors(color.primaryTextColor, color.secondaryTextColor)
+                color.primaryTextColor
             } else {
                 setLRCViewColors(primaryColor, secondaryColor)
+                primaryColor
             }
-            Color, Classic -> setLRCViewColors(color.primaryTextColor, color.secondaryTextColor)
-            Blur -> setLRCViewColors(android.graphics.Color.WHITE, ColorUtil.withAlpha(android.graphics.Color.WHITE, 0.5f))
-            else -> setLRCViewColors(primaryColor, secondaryColor)
+            Color, Classic -> {
+                setLRCViewColors(color.primaryTextColor, color.secondaryTextColor)
+                color.primaryTextColor
+            }
+            Blur -> {
+                setLRCViewColors(android.graphics.Color.WHITE, ColorUtil.withAlpha(android.graphics.Color.WHITE, 0.5f))
+                android.graphics.Color.WHITE
+            }
+            else -> {
+                setLRCViewColors(primaryColor, secondaryColor)
+                primaryColor
+            }
         }
+        binding.plainLyricsView.setTextColor(textColor)
     }
 
     fun setCallbacks(listener: Callbacks) {

@@ -14,6 +14,8 @@ import code.name.monkey.retromusic.model.Genre
 import code.name.monkey.retromusic.network.provideDefaultCache
 import code.name.monkey.retromusic.network.provideLastFmRest
 import code.name.monkey.retromusic.network.provideLastFmRetrofit
+import code.name.monkey.retromusic.network.provideLrclib
+import code.name.monkey.retromusic.network.provideNetease
 import code.name.monkey.retromusic.network.provideOkHttp
 import code.name.monkey.retromusic.repository.*
 import org.koin.android.ext.koin.androidContext
@@ -211,4 +213,44 @@ private val viewModules = module {
     }
 }
 
-val appModules = listOf(mainModule, dataModule, autoModule, viewModules, networkModule, roomModule, catalogModule)
+private val lyricsModule = module {
+    single {
+        provideLrclib(get())
+    }
+
+    single {
+        provideNetease(get())
+    }
+
+    single {
+        Room.databaseBuilder(
+            androidContext(),
+            code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase::class.java,
+            "lyrics_cache.db"
+        )
+            .addMigrations(
+                code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase.MIGRATION_1_2,
+                code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase.MIGRATION_2_3,
+                code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase.MIGRATION_3_4,
+                code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase.MIGRATION_4_5,
+                code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase.MIGRATION_5_6,
+                code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase.MIGRATION_6_7
+            )
+            .fallbackToDestructiveMigration(true)
+            .build()
+    }
+
+    factory {
+        get<code.name.monkey.retromusic.db.lyrics.LyricsCacheDatabase>().cachedLyricsDao()
+    }
+
+    single {
+        code.name.monkey.retromusic.repository.LyricsRepository(get(), get(), get())
+    }
+
+    viewModel {
+        code.name.monkey.retromusic.fragments.lyrics.LyricsViewModel(get())
+    }
+}
+
+val appModules = listOf(mainModule, dataModule, autoModule, viewModules, networkModule, roomModule, catalogModule, lyricsModule)

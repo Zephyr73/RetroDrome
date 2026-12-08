@@ -2,8 +2,23 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <item
-        android:id="@+id/action_search"
-        android:icon="@drawable/ic_search"
-        android:title="@string/action_search"
+        android:id="@+id/action_toggle_synced"
+        android:icon="@drawable/ic_lyrics_outline"
+        android:title="@string/action_toggle_synced_lyrics"
         app:showAsAction="always" />
+    <item
+        android:id="@+id/action_adjust_offset"
+        android:icon="@drawable/ic_timer"
+        android:title="@string/action_lyrics_offset"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/action_toggle_romaji"
+        android:icon="@drawable/ic_language"
+        android:title="@string/action_toggle_romaji"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/action_search_online"
+        android:icon="@drawable/ic_search"
+        android:title="@string/action_search_online_lyrics"
+        app:showAsAction="ifRoom" />
 </menu>

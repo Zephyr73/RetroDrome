@@ -86,3 +86,45 @@ fun provideLyrics(retrofit: Retrofit): LyricsRestService {
         .build()
     return newBuilder.create(LyricsRestService::class.java)
 }
+
+fun provideLrclib(@Suppress("UNUSED_PARAMETER") client: OkHttpClient): LrclibService {
+    val okHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val request = chain.request().newBuilder()
+                .header("User-Agent", "RetroDrome/1.0 (https://github.com/Zephyr73/RetroDrome)")
+                .build()
+            chain.proceed(request)
+        }
+        .build()
+
+    return Retrofit.Builder()
+        .baseUrl("https://lrclib.net/")
+        .client(okHttpClient)
+        .addConverterFactory(GsonConverterFactory.create())
+        .build()
+        .create(LrclibService::class.java)
+}
+
+fun provideNetease(@Suppress("UNUSED_PARAMETER") client: OkHttpClient): NeteaseService {
+    val okHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val request = chain.request().newBuilder()
+                .header("Referer", "https://music.163.com/")
+                .header("Cookie", "os=pc; appver=2.7.1")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+                .build()
+            chain.proceed(request)
+        }
+        .build()
+
+    return Retrofit.Builder()
+        .baseUrl("https://music.163.com/")
+        .client(okHttpClient)
+        .addConverterFactory(GsonConverterFactory.create())
+        .build()
+        .create(NeteaseService::class.java)
+}

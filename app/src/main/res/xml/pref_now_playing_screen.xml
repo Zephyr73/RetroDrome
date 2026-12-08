@@ -37,6 +37,34 @@
         android:title="@string/pref_title_lyrics_screen_on" />
 
     <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
+        android:defaultValue="true"
+        android:key="lyrics_enable_lrclib"
+        android:layout="@layout/list_item_view_switch"
+        android:summary="@string/pref_summary_lyrics_enable_lrclib"
+        android:title="@string/pref_title_lyrics_enable_lrclib" />
+
+    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
+        android:defaultValue="true"
+        android:key="lyrics_enable_netease"
+        android:layout="@layout/list_item_view_switch"
+        android:summary="@string/pref_summary_lyrics_enable_netease"
+        android:title="@string/pref_title_lyrics_enable_netease" />
+
+    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
+        android:defaultValue="true"
+        android:key="prefer_romaji_lyrics"
+        android:layout="@layout/list_item_view_switch"
+        android:summary="@string/pref_summary_prefer_romaji"
+        android:title="@string/pref_title_prefer_romaji" />
+
+    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
+        android:defaultValue="true"
+        android:key="lyrics_enable_navidrome"
+        android:layout="@layout/list_item_view_switch"
+        android:summary="@string/pref_summary_lyrics_enable_navidrome"
+        android:title="@string/pref_title_lyrics_enable_navidrome" />
+
+    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
         android:defaultValue="false"
         android:key="circle_play_button"
         android:layout="@layout/list_item_view_switch_no_title"

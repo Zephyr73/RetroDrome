@@ -62,6 +62,10 @@ import code.name.monkey.retromusic.LAST_USED_TAB
 import code.name.monkey.retromusic.LIBRARY_CATEGORIES
 import code.name.monkey.retromusic.LOCALE_AUTO_STORE_ENABLED
 import code.name.monkey.retromusic.LOCK_SCREEN
+import code.name.monkey.retromusic.LYRICS_ENABLE_LRCLIB
+import code.name.monkey.retromusic.LYRICS_ENABLE_NAVIDROME
+import code.name.monkey.retromusic.LYRICS_ENABLE_NETEASE
+import code.name.monkey.retromusic.PREFER_ROMAJI_LYRICS
 import code.name.monkey.retromusic.LYRICS_OPTIONS
 import code.name.monkey.retromusic.LYRICS_TYPE
 import code.name.monkey.retromusic.MANAGE_AUDIO_FOCUS
@@ -442,7 +446,7 @@ object PreferenceUtil {
     fun isAllowedToDownloadMetadata(context: Context): Boolean {
         return when (autoDownloadImagesPolicy) {
             "always" -> true
-            "never" -> {
+            "only_wifi" -> {
                 val connectivityManager = context.getSystemService<ConnectivityManager>()
                 val network = connectivityManager?.activeNetwork
                 val capabilities = connectivityManager?.getNetworkCapabilities(network)
@@ -785,6 +789,44 @@ object PreferenceUtil {
     var showLyrics: Boolean
         get() = sharedPreferences.getBoolean(SHOW_LYRICS, false)
         set(value) = sharedPreferences.edit { putBoolean(SHOW_LYRICS, value) }
+
+    var isLrclibEnabled: Boolean
+        get() = sharedPreferences.getBoolean(LYRICS_ENABLE_LRCLIB, true)
+        set(value) = sharedPreferences.edit { putBoolean(LYRICS_ENABLE_LRCLIB, value) }
+
+    var isNavidromeLyricsEnabled: Boolean
+        get() = sharedPreferences.getBoolean(LYRICS_ENABLE_NAVIDROME, true)
+        set(value) = sharedPreferences.edit { putBoolean(LYRICS_ENABLE_NAVIDROME, value) }
+
+    var isNeteaseLyricsEnabled: Boolean
+        get() = sharedPreferences.getBoolean(LYRICS_ENABLE_NETEASE, true)
+        set(value) = sharedPreferences.edit { putBoolean(LYRICS_ENABLE_NETEASE, value) }
+
+    var preferRomajiLyrics: Boolean
+        get() = sharedPreferences.getBoolean(PREFER_ROMAJI_LYRICS, true)
+        set(value) = sharedPreferences.edit { putBoolean(PREFER_ROMAJI_LYRICS, value) }
+
+    fun getLyricsOffset(songId: Long): Long =
+        sharedPreferences.getLong("lyrics_offset_$songId", 0L)
+
+    fun setLyricsOffset(songId: Long, offsetMs: Long) {
+        sharedPreferences.edit { putLong("lyrics_offset_$songId", offsetMs) }
+    }
+
+    fun getLyricsOffsetForKey(canonicalKey: String, legacySongId: Long): Long {
+        val keyPref = "lyrics_offset_key_$canonicalKey"
+        if (sharedPreferences.contains(keyPref)) {
+            return sharedPreferences.getLong(keyPref, 0L)
+        }
+        return getLyricsOffset(legacySongId)
+    }
+
+    fun setLyricsOffsetForKey(canonicalKey: String, legacySongId: Long, offsetMs: Long) {
+        sharedPreferences.edit {
+            putLong("lyrics_offset_key_$canonicalKey", offsetMs)
+            putLong("lyrics_offset_$legacySongId", offsetMs)
+        }
+    }
 
     val rememberLastTab: Boolean
         get() = sharedPreferences.getBoolean(REMEMBER_LAST_TAB, true)

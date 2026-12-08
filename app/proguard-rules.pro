@@ -77,3 +77,10 @@
 -keep class com.google.gson.reflect.TypeToken
 -keep class * extends com.google.gson.reflect.TypeToken
 -keep public class * implements java.lang.reflect.Type
+
+# Kuromoji
+-keep class com.atilika.kuromoji.** { *; }
+-dontwarn com.atilika.kuromoji.**
+
+# Network DTOs parsed via Gson in release builds
+-keep class code.name.monkey.retromusic.network.** { *; }

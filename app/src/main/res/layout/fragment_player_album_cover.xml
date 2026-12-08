@@ -42,5 +42,23 @@
             app:lrcTextSize="32sp"
             app:lrcTimelineColor="@color/transparent"
             tools:visibility="visible" />
+
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/plainLyricsScroll"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fillViewport="true"
+            android:padding="24dp"
+            android:visibility="gone">
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/plainLyricsView"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:lineSpacingExtra="8dp"
+                android:textAppearance="?textAppearanceHeadline6"
+                android:textColor="?android:attr/textColorPrimary" />
+        </androidx.core.widget.NestedScrollView>
     </com.bosphere.fadingedgelayout.FadingEdgeLayout>
 </FrameLayout>
