@@ -20,11 +20,19 @@ android {
             useSupportLibrary = true
         }
 
-        applicationId = namespace
-        versionCode = 10703
-        versionName = "7.0.3"
+        val versionProps = getProperties("version.properties")
+        val rdMajor = versionProps?.getProperty("retrodromeMajor")?.toIntOrNull() ?: 1
+        val rdMinor = versionProps?.getProperty("retrodromeMinor")?.toIntOrNull() ?: 0
+        val rdPatch = versionProps?.getProperty("retrodromePatch")?.toIntOrNull() ?: 1
+        val retrodromeVersion = "$rdMajor.$rdMinor.$rdPatch"
+        val upstreamRetroVersion = versionProps?.getProperty("upstreamRetroVersion") ?: "7.0.3"
 
-        buildConfigField("String", "GOOGLE_PLAY_LICENSING_KEY", "\"${getProperty(getProperties("../public.properties"), "GOOGLE_PLAY_LICENSE_KEY")}\"")
+        applicationId = namespace
+        versionCode = 1_000_000 + (rdMajor * 10_000) + (rdMinor * 100) + rdPatch
+        versionName = "$retrodromeVersion (based on $upstreamRetroVersion)"
+
+        buildConfigField("String", "RETRODROME_VERSION", "\"$retrodromeVersion\"")
+        buildConfigField("String", "UPSTREAM_RETRO_VERSION", "\"$upstreamRetroVersion\"")
     }
     val signingProperties = getProperties("retro.properties")
     val theSigningConfig = if (signingProperties != null) {
@@ -57,9 +65,6 @@ android {
 
     flavorDimensions += "version"
     productFlavors {
-        create("normal") {
-            dimension = "version"
-        }
         create("fdroid") {
             dimension = "version"
         }
@@ -73,8 +78,12 @@ android {
         resources {
             excludes += listOf(
                 "META-INF/LICENSE",
+                "META-INF/LICENSE.md",
                 "META-INF/NOTICE",
-                "META-INF/java.properties"
+                "META-INF/NOTICE.md",
+                "META-INF/java.properties",
+                "META-INF/CONTRIBUTORS.md",
+                "META-INF/*.md"
             )
         }
     }
@@ -109,13 +118,8 @@ dependencies {
     implementation(libs.androidx.recyclerview)
     implementation(libs.androidx.preference.ktx)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.media)
     implementation(libs.androidx.palette.ktx)
-
-    implementation(libs.androidx.mediarouter)
-    //Cast Dependencies
-    "normalImplementation"(libs.google.play.services.cast.framework)
-    //WebServer by NanoHttpd
-    "normalImplementation"(libs.nanohttpd)
 
     implementation(libs.androidx.navigation.runtime.ktx)
     implementation(libs.androidx.navigation.fragment.ktx)
@@ -130,9 +134,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.common.java8)
 
     implementation(libs.androidx.core.splashscreen)
-
-    "normalImplementation"(libs.google.feature.delivery)
-    "normalImplementation"(libs.google.play.review)
 
     implementation(libs.android.material)
 
@@ -173,6 +174,7 @@ dependencies {
     implementation(libs.tankery.circularSeekBar)
 
     implementation(libs.androidx.exoplayer)
+    testImplementation(libs.junit)
 }
 
 fun getProperties(fileName: String): Properties? {

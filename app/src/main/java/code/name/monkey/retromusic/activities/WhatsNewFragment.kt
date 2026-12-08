@@ -22,6 +22,7 @@ import code.name.monkey.appthemehelper.util.ColorUtil.lightenColor
 import code.name.monkey.appthemehelper.util.MaterialValueHelper.getPrimaryTextColor
 import code.name.monkey.retromusic.BuildConfig
 import code.name.monkey.retromusic.Constants
+import code.name.monkey.retromusic.R
 import code.name.monkey.retromusic.databinding.FragmentWhatsNewBinding
 import code.name.monkey.retromusic.extensions.accentColor
 import code.name.monkey.retromusic.extensions.openUrl
@@ -104,8 +105,10 @@ class WhatsNewFragment : BottomSheetDialogFragment() {
             )
         }
         setChangelogRead(requireContext())
+        binding.tgFab.setText(R.string.git_hub)
+        binding.tgFab.setIconResource(R.drawable.ic_github_circle)
         binding.tgFab.setOnClickListener {
-            openUrl(Constants.TELEGRAM_CHANGE_LOG)
+            openUrl(Constants.GITHUB_RELEASES)
         }
         binding.tgFab.accentColor()
         binding.tgFab.shrink()

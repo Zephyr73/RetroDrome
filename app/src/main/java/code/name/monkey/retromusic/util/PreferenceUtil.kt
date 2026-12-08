@@ -236,7 +236,7 @@ object PreferenceUtil {
     private val autoDownloadImagesPolicy
         get() = sharedPreferences.getStringOrDefault(
             AUTO_DOWNLOAD_IMAGES_POLICY,
-            "only_wifi"
+            "never"
         )
 
     var albumArtistsOnly
@@ -442,7 +442,7 @@ object PreferenceUtil {
     fun isAllowedToDownloadMetadata(context: Context): Boolean {
         return when (autoDownloadImagesPolicy) {
             "always" -> true
-            "only_wifi" -> {
+            "never" -> {
                 val connectivityManager = context.getSystemService<ConnectivityManager>()
                 val network = connectivityManager?.activeNetwork
                 val capabilities = connectivityManager?.getNetworkCapabilities(network)
