@@ -87,7 +87,15 @@ class DeleteSongsDialog : DialogFragment() {
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         libraryViewModel = activity?.getViewModel() as LibraryViewModel
-        val songs = extraNotNull<List<Song>>(EXTRA_SONG).value
+        val allSongs = extraNotNull<List<Song>>(EXTRA_SONG).value
+        val songs = allSongs.filter { code.name.monkey.retromusic.network.subsonic.SubsonicMapper.hasLocalFile(it) }
+        if (songs.isEmpty()) {
+            android.widget.Toast.makeText(requireContext(), R.string.subsonic_local_only_action, android.widget.Toast.LENGTH_SHORT).show()
+            return materialDialog(R.string.delete_song_title)
+                .setMessage(R.string.subsonic_local_only_action)
+                .setPositiveButton(android.R.string.ok) { _, _ -> dismiss() }
+                .create()
+        }
         if (VersionUtils.hasR()) {
             val deleteResultLauncher =
                 registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->

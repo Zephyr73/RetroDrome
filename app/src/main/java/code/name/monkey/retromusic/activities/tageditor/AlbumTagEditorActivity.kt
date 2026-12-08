@@ -186,12 +186,15 @@ class AlbumTagEditorActivity : AbsTagEditorActivity<ActivityAlbumTagEditorBindin
 
     override fun getSongPaths(): List<String> {
         return repository.albumById(id).songs
+            .filter { code.name.monkey.retromusic.network.subsonic.SubsonicMapper.hasLocalFile(it) }
             .map(Song::data)
     }
 
-    override fun getSongUris(): List<Uri> = repository.albumById(id).songs.map {
-        MusicUtil.getSongFileUri(it.id)
-    }
+    override fun getSongUris(): List<Uri> = repository.albumById(id).songs
+        .filter { code.name.monkey.retromusic.network.subsonic.SubsonicMapper.hasLocalFile(it) }
+        .map {
+            MusicUtil.getSongFileUri(it.id)
+        }
 
     override fun setColors(color: Int) {
         super.setColors(color)

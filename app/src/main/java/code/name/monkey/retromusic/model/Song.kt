@@ -31,7 +31,8 @@ open class Song(
     open val artistId: Long,
     open val artistName: String,
     open val composer: String?,
-    open val albumArtist: String?
+    open val albumArtist: String?,
+    open val localMediaStoreId: Long? = null
 ) : Parcelable {
 
 
@@ -77,6 +78,38 @@ open class Song(
     }
 
 
+    fun copy(
+        id: Long = this.id,
+        title: String = this.title,
+        trackNumber: Int = this.trackNumber,
+        year: Int = this.year,
+        duration: Long = this.duration,
+        data: String = this.data,
+        dateModified: Long = this.dateModified,
+        albumId: Long = this.albumId,
+        albumName: String = this.albumName,
+        artistId: Long = this.artistId,
+        artistName: String = this.artistName,
+        composer: String? = this.composer,
+        albumArtist: String? = this.albumArtist,
+        localMediaStoreId: Long? = this.localMediaStoreId
+    ): Song = Song(
+        id = id,
+        title = title,
+        trackNumber = trackNumber,
+        year = year,
+        duration = duration,
+        data = data,
+        dateModified = dateModified,
+        albumId = albumId,
+        albumName = albumName,
+        artistId = artistId,
+        artistName = artistName,
+        composer = composer,
+        albumArtist = albumArtist,
+        localMediaStoreId = localMediaStoreId
+    )
+
     companion object {
 
         @JvmStatic
@@ -93,7 +126,8 @@ open class Song(
             artistId = -1,
             artistName = "",
             composer = "",
-            albumArtist = ""
+            albumArtist = "",
+            localMediaStoreId = null
         )
     }
 }

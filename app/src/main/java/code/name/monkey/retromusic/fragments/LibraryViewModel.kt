@@ -32,6 +32,7 @@ import code.name.monkey.retromusic.util.PreferenceUtil
 import code.name.monkey.retromusic.util.logD
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Dispatchers.Main
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Job
@@ -77,15 +78,23 @@ class LibraryViewModel(
             launch {
                 repository.fetchPlaylistWithSongs().let { if (isActive) playlists.postValue(it) }
             }
+            val albumsDeferred = async { repository.fetchAlbums() }
+            val artistsDeferred = async {
+                if (PreferenceUtil.albumArtistsOnly) repository.albumArtists() else repository.fetchArtists()
+            }
+            val songsDeferred = async { repository.allSongs() }
 
-            val songSnapshot = repository.allSongs()
+            val songSnapshot = songsDeferred.await()
             if (!isActive) return@launch
             songs.postValue(songSnapshot)
 
-            val albumSnapshot = repository.albumsForSongs(songSnapshot)
+            val albumSnapshot = albumsDeferred.await()
             if (!isActive) return@launch
             albums.postValue(albumSnapshot)
-            artists.postValue(repository.artistsForAlbums(albumSnapshot))
+
+            val artistSnapshot = artistsDeferred.await()
+            if (!isActive) return@launch
+            artists.postValue(artistSnapshot)
         }
     }
 
@@ -151,6 +160,7 @@ class LibraryViewModel(
 
     fun forceReload(reloadType: ReloadType) = viewModelScope.launch(IO) {
         when (reloadType) {
+            All -> loadLibraryContent()
             Songs -> fetchSongs()
             Albums -> fetchAlbums()
             Artists -> fetchArtists()
@@ -168,7 +178,10 @@ class LibraryViewModel(
 
     override fun onMediaStoreChanged() {
         logD("onMediaStoreChanged")
-        loadLibraryContent()
+        viewModelScope.launch(IO) {
+            repository.refreshCatalog(forceServerSync = false)
+            loadLibraryContent()
+        }
     }
 
     override fun onServiceConnected() {
@@ -281,7 +294,8 @@ class LibraryViewModel(
 
     private suspend fun fetchPlayCountSongs() {
         repository.playCountSongs().forEach { song ->
-            if (!File(song.data).exists() || song.id == -1L) {
+            val isRemote = song.data.startsWith("http://") || song.data.startsWith("https://")
+            if (song.id == -1L || (!isRemote && !File(song.data).exists())) {
                 repository.deleteSongInPlayCount(song)
             }
         }
@@ -319,7 +333,8 @@ class LibraryViewModel(
     fun observableHistorySongs(): LiveData<List<Song>> {
         viewModelScope.launch(IO) {
             repository.historySong().forEach { song ->
-                if (!File(song.data).exists() || song.id == -1L) {
+                val isRemote = song.data.startsWith("http://") || song.data.startsWith("https://")
+                if (song.id == -1L || (!isRemote && !File(song.data).exists())) {
                     repository.deleteSongInHistory(song.id)
                 }
             }
@@ -415,6 +430,7 @@ class LibraryViewModel(
 }
 
 enum class ReloadType {
+    All,
     Songs,
     Albums,
     Artists,

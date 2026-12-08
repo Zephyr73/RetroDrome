@@ -24,6 +24,8 @@ import code.name.monkey.retromusic.glide.palette.BitmapPaletteTranscoder
 import code.name.monkey.retromusic.glide.palette.BitmapPaletteWrapper
 import code.name.monkey.retromusic.glide.playlistPreview.PlaylistPreview
 import code.name.monkey.retromusic.glide.playlistPreview.PlaylistPreviewLoader
+import code.name.monkey.retromusic.glide.subsonic.SubsonicCoverArt
+import code.name.monkey.retromusic.glide.subsonic.SubsonicCoverArtLoader
 import com.bumptech.glide.Glide
 import com.bumptech.glide.Registry
 import com.bumptech.glide.annotation.GlideModule
@@ -44,6 +46,11 @@ class RetroMusicGlideModule : AppGlideModule() {
             AudioFileCoverLoader.Factory()
         )
         registry.prepend(ArtistImage::class.java, InputStream::class.java, Factory(context))
+        registry.prepend(
+            SubsonicCoverArt::class.java,
+            InputStream::class.java,
+            SubsonicCoverArtLoader.Factory()
+        )
         registry.register(
             Bitmap::class.java,
             BitmapPaletteWrapper::class.java, BitmapPaletteTranscoder()

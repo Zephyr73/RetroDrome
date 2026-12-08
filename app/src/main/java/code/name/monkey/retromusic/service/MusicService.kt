@@ -386,6 +386,7 @@ class MusicService : MediaBrowserServiceCompat(),
         unregisterOnSharedPreferenceChangedListener(this)
         wakeLock?.release()
         sendBroadcast(Intent("$RETRO_MUSIC_PACKAGE_NAME.RETRO_MUSIC_SERVICE_DESTROYED"))
+        super.onDestroy()
     }
 
     private fun acquireWakeLock() {
@@ -728,6 +729,18 @@ class MusicService : MediaBrowserServiceCompat(),
 
     override fun onTrackEnded() {
         acquireWakeLock()
+        val endedSong = currentSong
+        if (code.name.monkey.retromusic.network.subsonic.SubsonicMapper.isSubsonicId(endedSong.id)) {
+            serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    val repo = org.koin.core.context.GlobalContext.get().get<code.name.monkey.retromusic.repository.Repository>()
+                    repo.subsonicRepository.scrobble(endedSong.id)
+                } catch (e: Exception) {
+                    // best effort
+                }
+            }
+        }
+
         // if there is a timer finished, don't continue
         if (pendingQuit
             || (repeatMode == REPEAT_MODE_NONE && isLastTrack)
@@ -962,6 +975,12 @@ class MusicService : MediaBrowserServiceCompat(),
     private suspend fun restoreQueuesAndPositionIfNecessary() {
         if (!queuesRestored && playingQueue.isEmpty()) {
             withContext(IO) {
+                try {
+                    get<code.name.monkey.retromusic.db.catalog.MusicCatalogSyncEngine>(
+                        code.name.monkey.retromusic.db.catalog.MusicCatalogSyncEngine::class.java
+                    ).warmMappingsFromDao()
+                } catch (_: Exception) {
+                }
                 val restoredQueue =
                     MusicPlaybackQueueStore.getInstance(this@MusicService).savedPlayingQueue
                 val restoredOriginalQueue =

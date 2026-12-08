@@ -13,11 +13,15 @@ import code.name.monkey.retromusic.extensions.accentColor
 import code.name.monkey.retromusic.glide.artistimage.ArtistImage
 import code.name.monkey.retromusic.glide.audiocover.AudioFileCover
 import code.name.monkey.retromusic.glide.palette.BitmapPaletteWrapper
+import code.name.monkey.retromusic.glide.subsonic.SubsonicCoverArt
+import code.name.monkey.retromusic.model.Album
 import code.name.monkey.retromusic.model.Artist
 import code.name.monkey.retromusic.model.Song
+import code.name.monkey.retromusic.network.subsonic.SubsonicMapper
 import code.name.monkey.retromusic.util.ArtistSignatureUtil
 import code.name.monkey.retromusic.util.CustomArtistImageUtil.Companion.getFile
 import code.name.monkey.retromusic.util.CustomArtistImageUtil.Companion.getInstance
+import code.name.monkey.retromusic.util.MusicUtil
 import code.name.monkey.retromusic.util.MusicUtil.getMediaStoreAlbumCoverUri
 import code.name.monkey.retromusic.util.PreferenceUtil
 import com.bumptech.glide.GenericTransitionOptions
@@ -34,6 +38,7 @@ import com.bumptech.glide.request.target.Target.SIZE_ORIGINAL
 import com.bumptech.glide.request.transition.DrawableCrossFadeFactory
 import com.bumptech.glide.request.transition.Transition
 import com.bumptech.glide.signature.MediaStoreSignature
+import com.bumptech.glide.signature.ObjectKey
 import java.io.File
 
 
@@ -58,10 +63,36 @@ object RetroGlideExtension {
     }
 
     private fun getSongModel(song: Song, ignoreMediaStore: Boolean): Any {
-        return if (ignoreMediaStore) {
-            AudioFileCover(song.data)
+        // 1. Prefer local artwork when the audio file exists on device
+        if (SubsonicMapper.hasLocalFile(song)) {
+            if (!ignoreMediaStore && !MusicUtil.isAlbumNameUnknown(song.albumName, song.artistName)) {
+                val localAlbumId = SubsonicMapper.toLocalAlbumId(song.albumId)
+                    ?: if (!SubsonicMapper.isUnifiedAlbumId(song.albumId) && song.albumId > 0) song.albumId else null
+                if (localAlbumId != null && localAlbumId > 0) {
+                    return getMediaStoreAlbumCoverUri(localAlbumId)
+                }
+            }
+            return AudioFileCover(song.data)
+        }
+
+        // 2. Subsonic / Navidrome server artwork (cached stably via SubsonicCoverArtLoader)
+        val coverId = SubsonicMapper.toSubsonicCoverId(song.albumId)
+            ?: SubsonicMapper.toSubsonicCoverId(song.id)
+        if (!coverId.isNullOrBlank()) {
+            return SubsonicCoverArt(coverId)
+        }
+
+        // 3. Fallback to resolved local MediaStore album ID if available
+        val localAlbumId = SubsonicMapper.toLocalAlbumId(song.albumId)
+            ?: if (!SubsonicMapper.isUnifiedAlbumId(song.albumId) && song.albumId > 0) song.albumId else null
+        return if (!ignoreMediaStore &&
+            localAlbumId != null &&
+            localAlbumId > 0 &&
+            !MusicUtil.isAlbumNameUnknown(song.albumName, song.artistName)
+        ) {
+            getMediaStoreAlbumCoverUri(localAlbumId)
         } else {
-            getMediaStoreAlbumCoverUri(song.albumId)
+            AudioFileCover(song.data)
         }
     }
 
@@ -69,18 +100,51 @@ object RetroGlideExtension {
         return getSongModel(song, PreferenceUtil.isIgnoreMediaStoreArtwork)
     }
 
+    fun getAlbumModel(album: Album): Any? {
+        if (MusicUtil.isAlbumNameUnknown(album.title, album.artistName)) {
+            return null
+        }
+        val localSong = album.songs.firstOrNull { SubsonicMapper.hasLocalFile(it) }
+        if (localSong != null) {
+            return getSongModel(localSong)
+        }
+        val coverId = SubsonicMapper.toSubsonicCoverId(album.id)
+            ?: album.songs.firstNotNullOfOrNull { SubsonicMapper.toSubsonicCoverId(it.id) }
+        if (!coverId.isNullOrBlank()) {
+            return SubsonicCoverArt(coverId)
+        }
+        val firstSong = album.safeGetFirstSong()
+        return if (firstSong != Song.emptySong) getSongModel(firstSong) else null
+    }
+
     fun getArtistModel(artist: Artist): Any {
+        val hasCustomImage = getInstance(getContext()).hasCustomArtistImage(artist)
+        if (hasCustomImage) {
+            return getFile(artist)
+        }
+        val subsonicCover = SubsonicMapper.toSubsonicCoverId(artist.id)
+        if (!subsonicCover.isNullOrBlank() && artist.albums.none { it.songs.any { s -> SubsonicMapper.hasLocalFile(s) } }) {
+            return SubsonicCoverArt(subsonicCover)
+        }
         return getArtistModel(
             artist,
-            getInstance(getContext()).hasCustomArtistImage(artist),
+            false,
             false
         )
     }
 
     fun getArtistModel(artist: Artist, forceDownload: Boolean): Any {
+        val hasCustomImage = getInstance(getContext()).hasCustomArtistImage(artist)
+        if (hasCustomImage) {
+            return getFile(artist)
+        }
+        val subsonicCover = SubsonicMapper.toSubsonicCoverId(artist.id)
+        if (!subsonicCover.isNullOrBlank() && artist.albums.none { it.songs.any { s -> SubsonicMapper.hasLocalFile(s) } }) {
+            return SubsonicCoverArt(subsonicCover)
+        }
         return getArtistModel(
             artist,
-            getInstance(getContext()).hasCustomArtistImage(artist),
+            false,
             forceDownload
         )
     }
@@ -111,7 +175,12 @@ object RetroGlideExtension {
     fun <T> RequestBuilder<T>.songCoverOptions(
         song: Song
     ): RequestBuilder<T> {
-        return diskCacheStrategy(DEFAULT_DISK_CACHE_STRATEGY)
+        val strategy = if (!SubsonicMapper.hasLocalFile(song) && SubsonicMapper.isSubsonicId(song.id)) {
+            DiskCacheStrategy.AUTOMATIC
+        } else {
+            DEFAULT_DISK_CACHE_STRATEGY
+        }
+        return diskCacheStrategy(strategy)
             .error(getDrawable(DEFAULT_SONG_IMAGE))
             .placeholder(getDrawable(DEFAULT_SONG_IMAGE))
             .signature(createSignature(song))
@@ -127,7 +196,12 @@ object RetroGlideExtension {
     fun <T> RequestBuilder<T>.albumCoverOptions(
         song: Song
     ): RequestBuilder<T> {
-        return diskCacheStrategy(DEFAULT_DISK_CACHE_STRATEGY)
+        val strategy = if (!SubsonicMapper.hasLocalFile(song) && SubsonicMapper.isSubsonicId(song.id)) {
+            DiskCacheStrategy.AUTOMATIC
+        } else {
+            DEFAULT_DISK_CACHE_STRATEGY
+        }
+        return diskCacheStrategy(strategy)
             .error(ContextCompat.getDrawable(getContext(), DEFAULT_ALBUM_IMAGE))
             .placeholder(ContextCompat.getDrawable(getContext(), DEFAULT_ALBUM_IMAGE))
             .signature(createSignature(song))
@@ -158,7 +232,7 @@ object RetroGlideExtension {
     }
 
     private fun createSignature(song: Song): Key {
-        return MediaStoreSignature("", song.dateModified, 0)
+        return ObjectKey("${song.id}:${song.albumId}:${song.dateModified}")
     }
 
     private fun createSignature(file: File): Key {

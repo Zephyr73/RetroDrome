@@ -1,9 +1,12 @@
 package code.name.monkey.retromusic.glide.artistimage
 
 import android.content.Context
+import code.name.monkey.retromusic.glide.audiocover.AudioFileCoverUtils
 import code.name.monkey.retromusic.model.Data
 import code.name.monkey.retromusic.model.DeezerResponse
 import code.name.monkey.retromusic.network.DeezerService
+import code.name.monkey.retromusic.network.subsonic.SubsonicClientFactory
+import code.name.monkey.retromusic.network.subsonic.SubsonicMapper
 import code.name.monkey.retromusic.util.MusicUtil
 import code.name.monkey.retromusic.util.PreferenceUtil
 import com.bumptech.glide.Priority
@@ -12,9 +15,11 @@ import com.bumptech.glide.load.DataSource
 import com.bumptech.glide.load.data.DataFetcher
 import com.bumptech.glide.load.model.GlideUrl
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
+import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
@@ -83,26 +88,60 @@ class ArtistImageFetcher(
                         callback.onDataReady(getFallbackAlbumImage())
                     }
                 })
-            } else callback.onDataReady(null)
+            } else {
+                callback.onDataReady(getFallbackAlbumImage())
+            }
         } catch (e: Exception) {
             callback.onLoadFailed(e)
         }
     }
 
     private fun getFallbackAlbumImage(): InputStream? {
-        model.artist.safeGetFirstAlbum().id.let { id->
-            return if (id != -1L) {
-                val imageUri = MusicUtil.getMediaStoreAlbumCoverUri(model.artist.safeGetFirstAlbum().id)
+        val firstAlbum = model.artist.safeGetFirstAlbum()
+        val firstSong = firstAlbum.safeGetFirstSong()
+        if (firstSong.data.isNotBlank() && SubsonicMapper.hasLocalFile(firstSong)) {
+            try {
+                val retriever = android.media.MediaMetadataRetriever()
                 try {
-                    context.contentResolver.openInputStream(imageUri)
-                } catch (e: FileNotFoundException){
-                    null
-                } catch (e: UnsupportedOperationException) {
-                    null
+                    retriever.setDataSource(firstSong.data)
+                    val embedded = retriever.embeddedPicture
+                    if (embedded != null) return ByteArrayInputStream(embedded)
+                } finally {
+                    retriever.release()
                 }
-            } else {
+                AudioFileCoverUtils.fallback(firstSong.data)?.let { return it }
+            } catch (_: Exception) {
+            }
+        }
+        val coverId = SubsonicMapper.toSubsonicCoverId(firstAlbum.id)
+            ?: SubsonicMapper.toSubsonicCoverId(firstSong.id)
+        if (!coverId.isNullOrBlank()) {
+            val url = SubsonicClientFactory.buildCoverArtBaseUrl(coverId, 500)
+            if (url.isNotBlank()) {
+                try {
+                    val req = Request.Builder().url(url).build()
+                    val resp = SubsonicClientFactory.getOkHttpClient().newCall(req).execute()
+                    if (resp.isSuccessful) {
+                        return resp.body?.byteStream()
+                    }
+                    resp.close()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        val id = firstAlbum.id
+        return if (id != -1L) {
+            val imageUri = MusicUtil.getMediaStoreAlbumCoverUri(id)
+            if (imageUri == android.net.Uri.EMPTY) return null
+            try {
+                context.contentResolver.openInputStream(imageUri)
+            } catch (_: FileNotFoundException) {
+                null
+            } catch (_: UnsupportedOperationException) {
                 null
             }
+        } else {
+            null
         }
     }
 

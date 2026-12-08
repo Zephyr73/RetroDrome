@@ -55,6 +55,10 @@ object SongMenuHelper : KoinComponent {
         val libraryViewModel = activity.getViewModel() as LibraryViewModel
         when (menuItemId) {
             R.id.action_set_as_ringtone -> {
+                if (!code.name.monkey.retromusic.network.subsonic.SubsonicMapper.hasLocalFile(song)) {
+                    android.widget.Toast.makeText(activity, R.string.subsonic_local_only_action, android.widget.Toast.LENGTH_SHORT).show()
+                    return true
+                }
                 if (RingtoneManager.requiresDialog(activity)) {
                     RingtoneManager.showDialog(activity)
                 } else {
@@ -63,6 +67,10 @@ object SongMenuHelper : KoinComponent {
                 return true
             }
             R.id.action_share -> {
+                if (!code.name.monkey.retromusic.network.subsonic.SubsonicMapper.hasLocalFile(song)) {
+                    android.widget.Toast.makeText(activity, R.string.subsonic_local_only_action, android.widget.Toast.LENGTH_SHORT).show()
+                    return true
+                }
                 activity.startActivity(
                     Intent.createChooser(
                         MusicUtil.createShareSongFileIntent(activity, song),
@@ -72,6 +80,10 @@ object SongMenuHelper : KoinComponent {
                 return true
             }
             R.id.action_delete_from_device -> {
+                if (!code.name.monkey.retromusic.network.subsonic.SubsonicMapper.hasLocalFile(song)) {
+                    android.widget.Toast.makeText(activity, R.string.subsonic_local_only_action, android.widget.Toast.LENGTH_SHORT).show()
+                    return true
+                }
                 DeleteSongsDialog.create(song).show(activity.supportFragmentManager, "DELETE_SONGS")
                 return true
             }
@@ -94,6 +106,10 @@ object SongMenuHelper : KoinComponent {
                 return true
             }
             R.id.action_tag_editor -> {
+                if (!code.name.monkey.retromusic.network.subsonic.SubsonicMapper.hasLocalFile(song)) {
+                    android.widget.Toast.makeText(activity, R.string.subsonic_local_only_action, android.widget.Toast.LENGTH_SHORT).show()
+                    return true
+                }
                 val tagEditorIntent = Intent(activity, SongTagEditorActivity::class.java)
                 tagEditorIntent.putExtra(AbsTagEditorActivity.EXTRA_ID, song.id)
                 if (activity is IPaletteColorHolder)
@@ -123,6 +139,10 @@ object SongMenuHelper : KoinComponent {
                 return true
             }
             R.id.action_add_to_blacklist -> {
+                if (!code.name.monkey.retromusic.network.subsonic.SubsonicMapper.hasLocalFile(song)) {
+                    android.widget.Toast.makeText(activity, R.string.subsonic_local_only_action, android.widget.Toast.LENGTH_SHORT).show()
+                    return true
+                }
                 BlacklistStore.getInstance(activity).addPath(File(song.data))
                 libraryViewModel.forceReload(ReloadType.Songs)
                 return true

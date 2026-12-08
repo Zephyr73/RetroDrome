@@ -43,10 +43,10 @@ class MediaSessionCallback(
     private val musicService: MusicService,
 ) : MediaSessionCompat.Callback(), KoinComponent {
 
+    private val repository by inject<Repository>()
     private val songRepository by inject<SongRepository>()
     private val albumRepository by inject<AlbumRepository>()
     private val artistRepository by inject<ArtistRepository>()
-    private val genreRepository by inject<GenreRepository>()
     private val playlistRepository by inject<PlaylistRepository>()
     private val topPlayedRepository by inject<TopPlayedRepository>()
 
@@ -58,19 +58,25 @@ class MediaSessionCallback(
         val songs: ArrayList<Song> = ArrayList()
         when (val category = AutoMediaIDHelper.extractCategory(mediaId)) {
             AutoMediaIDHelper.MEDIA_ID_MUSICS_BY_ALBUM -> {
-                val album: Album = albumRepository.album(itemId)
+                val album: Album = repository.albumById(itemId)
                 songs.addAll(album.songs)
                 musicService.openQueue(songs, 0, true)
             }
             AutoMediaIDHelper.MEDIA_ID_MUSICS_BY_ARTIST -> {
-                val artist: Artist = artistRepository.artist(itemId)
+                val artist: Artist = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    repository.artistById(itemId)
+                }
                 songs.addAll(artist.songs)
                 musicService.openQueue(songs, 0, true)
             }
             AutoMediaIDHelper.MEDIA_ID_MUSICS_BY_ALBUM_ARTIST -> {
-                val artist: Artist =
-                    artistRepository.albumArtist(albumRepository.album(itemId).albumArtist!!)
-                songs.addAll(artist.songs)
+                val albumArtistName = repository.albumById(itemId).albumArtist
+                if (!albumArtistName.isNullOrBlank()) {
+                    val artist: Artist = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                        repository.albumArtistByName(albumArtistName)
+                    }
+                    songs.addAll(artist.songs)
+                }
                 musicService.openQueue(songs, 0, true)
             }
             AutoMediaIDHelper.MEDIA_ID_MUSICS_BY_PLAYLIST -> {
@@ -79,11 +85,16 @@ class MediaSessionCallback(
                 musicService.openQueue(songs, 0, true)
             }
             AutoMediaIDHelper.MEDIA_ID_MUSICS_BY_GENRE -> {
-                songs.addAll(genreRepository.songs(itemId))
+                val genreSongs = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    repository.getGenre(itemId)
+                }
+                songs.addAll(genreSongs)
                 musicService.openQueue(songs, 0, true)
             }
             AutoMediaIDHelper.MEDIA_ID_MUSICS_BY_SHUFFLE -> {
-                val allSongs = songRepository.songs().toMutableList()
+                val allSongs = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    repository.allSongs()
+                }.toMutableList()
                 makeShuffleList(allSongs, -1)
                 musicService.openQueue(allSongs, 0, true)
             }
