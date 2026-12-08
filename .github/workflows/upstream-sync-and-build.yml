@@ -53,9 +53,12 @@ jobs:
             else
               TARGET_REF="$REQUESTED_REF"
             fi
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            # On dev pushes, validate patches against upstream/dev (falling back to merge-base if needed)
+            TARGET_REF="upstream/dev"
           else
             LATEST_TAG="$(git tag -l 'v*' --sort=-v:refname | head -n 1 || true)"
-            if [ -n "$LATEST_TAG" ]; then
+            if [ -n "$LATEST_TAG" ] && ! git merge-base --is-ancestor "${LATEST_TAG}^{commit}" HEAD; then
               TARGET_REF="$LATEST_TAG"
             else
               TARGET_REF="upstream/dev"
@@ -193,5 +196,5 @@ jobs:
           BODY="$(printf 'Automatic patch application failed while rebasing onto `%s` at patch `%s`.\n\nRun locally to resolve:\n```bash\ngit fetch upstream --tags\ngit checkout -b sync-fix %s\n./scripts/apply-patches.sh\n```\n\nWorkflow run: %s/%s/actions/runs/%s' \
             "$TARGET_REF" "$FAILED_PATCH" "$TARGET_REF" "${{ github.server_url }}" "${{ github.repository }}" "${{ github.run_id }}")"
           gh label create upstream-sync --color D93F0B --description "Automated upstream rebase status" 2>/dev/null || true
-          gh issue create --title "$TITLE" --body "$BODY" --label "upstream-sync"
+          gh issue create --title "$TITLE" --body "$BODY" --label "upstream-sync" || true
           exit 1
